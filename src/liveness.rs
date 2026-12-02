@@ -19,7 +19,7 @@ use std::fmt;
 use std::hash::{BuildHasherDefault, Hash};
 use std::num::NonZeroU32;
 
-use crate::{Explore, Fingerprint, Node, Record, Search, Stats, Violation, fingerprint, search, trace};
+use crate::{Explore, Fingerprint, Node, Record, Search, Stats, Step, Violation, fingerprint, search, trace};
 
 /// A promise about one class of events, as TLA+'s `WF` and `SF` make.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -551,21 +551,28 @@ impl<'p, M: Fair> Graph<'p, M> {
 	/// with its edge's class.
 	fn replay(&self, init: &M, nodes: &[Node<M::Event>], lasso: Lasso, rule: &'static str) -> Violation<M> {
 		let mut trace = trace(init, nodes, lasso.start, None);
-		let mut state = trace.steps.last().map_or_else(|| init.clone(), |(_, s)| s.clone());
+		let mut state = trace
+			.steps
+			.last()
+			.map_or_else(|| init.clone(), |step| step.state.clone());
 		let hop = |state: &mut M, e: usize| {
 			let Edge { to, class } = self.edges[e];
 			let mut events = Vec::new();
 			state.events(&mut events);
-			let mut out = Vec::new();
+			let mut outputs = Vec::new();
 			for event in events {
 				let mut next = state.clone();
-				out.clear();
-				if next.step(event.clone(), &mut out).is_err() || self.index.get(&fingerprint(&next)) != Some(&to) {
+				outputs.clear();
+				if next.step(event.clone(), &mut outputs).is_err() || self.index.get(&fingerprint(&next)) != Some(&to) {
 					continue;
 				}
 				if state.fairness(&event).map(|f| self.classes[&f]) == class {
 					*state = next.clone();
-					return (event, next);
+					return Step {
+						event,
+						state: next,
+						outputs,
+					};
 				}
 			}
 			unreachable!("a recorded step replays");
@@ -729,12 +736,12 @@ mod tests {
 	use super::*;
 	use crate::{Disabled, Machine};
 
-	type Step = (u8, u8, Option<Fairness<u8>>);
+	type WalkStep = (u8, u8, Option<Fairness<u8>>);
 
 	/// A directed graph whose events are its steps, each with the promise it carries.
 	struct Spec {
 		nodes: u8,
-		steps: Vec<Step>,
+		steps: Vec<WalkStep>,
 	}
 
 	/// A walk along a [`Spec`]; only the node is the state.
@@ -767,14 +774,15 @@ mod tests {
 	impl Machine for Walk {
 		/// The step's index in the spec.
 		type Event = usize;
-		type Output = ();
+		type Output = usize;
 
-		fn step(&mut self, step: usize, _: &mut Vec<()>) -> Result<(), Disabled> {
+		fn step(&mut self, step: usize, out: &mut Vec<usize>) -> Result<(), Disabled> {
 			let (from, to, _) = self.spec.steps[step];
 			if from != self.at {
 				return Err(Disabled);
 			}
 			self.at = to;
+			out.push(step);
 			Ok(())
 		}
 	}
@@ -793,7 +801,7 @@ mod tests {
 		}
 	}
 
-	fn walk(nodes: u8, steps: &[Step]) -> Walk {
+	fn walk(nodes: u8, steps: &[WalkStep]) -> Walk {
 		Walk {
 			at: 0,
 			spec: Rc::new(Spec {
@@ -834,7 +842,7 @@ mod tests {
 	}
 
 	/// The steps that change the node; the rest stutter.
-	fn moves(spec: &Spec) -> impl Iterator<Item = &Step> {
+	fn moves(spec: &Spec) -> impl Iterator<Item = &WalkStep> {
 		spec.steps.iter().filter(|(from, to, _)| from != to)
 	}
 
@@ -891,7 +899,7 @@ mod tests {
 				continue;
 			}
 			let nodes: Vec<u8> = (0..spec.nodes).filter(|&s| has(set, s)).collect();
-			let inside = |&&(a, b, _): &&Step| has(set, a) && has(set, b);
+			let inside = |&&(a, b, _): &&WalkStep| has(set, a) && has(set, b);
 			let fair = moves(spec).filter_map(|(_, _, c)| c.as_ref()).all(|class| {
 				!owed(spec, class, &nodes) || moves(spec).filter(inside).any(|(_, _, c)| c.as_ref() == Some(class))
 			});
@@ -925,18 +933,20 @@ mod tests {
 		let mut at = init.clone();
 		assert_eq!(violation.trace.init, at);
 		let mut path = vec![at.at];
-		for (event, state) in violation.trace.steps.iter().chain(cycle) {
-			at.step(*event, &mut Vec::new()).expect("replays");
-			assert_eq!(&at, state);
+		for step in violation.trace.steps.iter().chain(cycle) {
+			let mut outputs = Vec::new();
+			at.step(step.event, &mut outputs).expect("replays");
+			assert_eq!(at, step.state);
+			assert_eq!(outputs, step.outputs);
 			path.push(at.at);
 		}
 		let stem = violation.trace.steps.len();
 		assert_eq!(at.at, path[stem], "the cycle closes");
 
 		let looped = &path[stem..];
-		let taken: Vec<&Step> = cycle
+		let taken: Vec<&WalkStep> = cycle
 			.iter()
-			.map(|(e, _)| &spec.steps[*e])
+			.map(|step| &spec.steps[step.event])
 			.filter(|(a, b, _)| a != b)
 			.collect();
 		for class in moves(spec).filter_map(|(_, _, c)| c.as_ref()) {
@@ -960,7 +970,7 @@ mod tests {
 	fn run(init: &Walk, prop: Prop) -> Option<(Vec<u8>, Vec<u8>)> {
 		let violation = live(init.clone(), &[prop.property()]).err()?;
 		validate(init, prop, &violation);
-		let nodes = |steps: &[(usize, Walk)]| steps.iter().map(|(_, s)| s.at).collect();
+		let nodes = |steps: &[Step<Walk>]| steps.iter().map(|step| step.state.at).collect();
 		Some((
 			nodes(&violation.trace.steps),
 			nodes(violation.cycle.as_ref().expect("a lasso")),
@@ -1106,7 +1116,7 @@ mod tests {
 		let cases = 10_000;
 		for _ in 0..cases {
 			let nodes = 1 + next(6) as u8;
-			let steps: Vec<Step> = (0..next(11))
+			let steps: Vec<WalkStep> = (0..next(11))
 				.map(|_| {
 					let class = match next(5) {
 						0 | 1 => None,
