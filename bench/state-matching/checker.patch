@@ -1,0 +1,160 @@
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -83,4 +83,6 @@
+-
+-pub use liveness::{Fair, Fairness, Property, live};
+-
+-use std::collections::{HashSet, VecDeque};
++pub mod matching;
++
++pub use liveness::{Fair, Fairness, Property, live, live_with};
++use matching::Matching;
++
++use std::collections::VecDeque;
+@@ -88 +90 @@
+-use std::hash::{BuildHasherDefault, Hash, Hasher};
++use std::hash::{Hash, Hasher};
+@@ -202 +204,5 @@
+-	match search(init, true, |_, _| false, &mut Visited::default()) {
++	check_with::<M, u64>(init)
++}
++
++pub fn check_with<M: Explore, K: Matching<M>>(init: M) -> Result<Stats, Violation<M>> {
++	match search::<M, K>(init, true, |_, _| false, &mut Visited(K::Set::default())) {
+@@ -213 +219 @@
+-	match search(init, false, goal, &mut Visited::default()) {
++	match search::<M, u64>(init, false, goal, &mut Visited(Default::default())) {
+@@ -233,3 +239,3 @@
+-trait Record<M: Machine> {
+-	/// Mark `fingerprint` visited, as state `index`, returning whether it is new.
+-	fn visit(&mut self, fingerprint: u64, index: u32) -> bool;
++trait Record<M: Machine, K: Matching<M>> {
++	/// Mark a state visited at `index`, returning whether it is new.
++	fn visit(&mut self, state: &M, key: K::Probe, index: u32) -> bool;
+@@ -240,12 +246,10 @@
+-	/// A step of the state being expanded, `state`, by `event` into `next`, whose fingerprint
+-	/// is visited.
+-	fn step(&mut self, state: &M, event: &M::Event, next: &M, fingerprint: u64);
+-}
+-
+-/// The visited set of a safety search: fingerprints alone.
+-#[derive(Default)]
+-struct Visited(HashSet<u64, BuildHasherDefault<Fingerprint>>);
+-
+-impl<M: Machine> Record<M> for Visited {
+-	fn visit(&mut self, fingerprint: u64, _: u32) -> bool {
+-		self.0.insert(fingerprint)
++	/// A step of the state being expanded by `event` into the visited `next` state.
++	fn step(&mut self, state: &M, event: &M::Event, next: &M, key: K::Probe);
++}
++
++/// The visited set of a safety search.
++struct Visited<S>(S);
++
++impl<M: Machine, K: Matching<M>> Record<M, K> for Visited<K::Set> {
++	fn visit(&mut self, state: &M, key: K::Probe, _: u32) -> bool {
++		K::visit(&mut self.0, state, key)
+@@ -256 +260 @@
+-	fn step(&mut self, _: &M, _: &M::Event, _: &M, _: u64) {}
++	fn step(&mut self, _: &M, _: &M::Event, _: &M, _: K::Probe) {}
+@@ -261 +265,6 @@
+-fn search<M: Explore>(init: M, rules: bool, goal: impl Fn(&M, bool) -> bool, record: &mut impl Record<M>) -> Search<M> {
++fn search<M: Explore, K: Matching<M>>(
++	init: M,
++	rules: bool,
++	goal: impl Fn(&M, bool) -> bool,
++	record: &mut impl Record<M, K>,
++) -> Search<M> {
+@@ -274 +283 @@
+-	record.visit(fingerprint(&init), 0);
++	record.visit(&init, K::probe(&init), 0);
+@@ -315,3 +324,3 @@
+-			let print = fingerprint(&next);
+-			if !record.visit(print, child) {
+-				record.step(&state, &event, &next, print);
++			let key = K::probe(&next);
++			if !record.visit(&next, key, child) {
++				record.step(&state, &event, &next, key);
+@@ -332 +341 @@
+-			record.step(&state, event, &next, print);
++			record.step(&state, event, &next, key);
+@@ -400 +409 @@
+-struct Fingerprint(u64);
++pub struct Fingerprint(u64);
+--- a/src/liveness.rs
++++ b/src/liveness.rs
+@@ -16 +15,0 @@
+-use std::collections::hash_map::Entry;
+@@ -19 +18 @@
+-use std::hash::{BuildHasherDefault, Hash};
++use std::hash::Hash;
+@@ -22 +21,2 @@
+-use crate::{Explore, Fingerprint, Node, Record, Search, Stats, Violation, fingerprint, search, trace};
++use crate::matching::Matching;
++use crate::{Explore, Node, Record, Search, Stats, Violation, search, trace};
+@@ -167,2 +167,9 @@
+-	let mut graph = Graph::new(properties);
+-	let (stats, nodes) = match search(init.clone(), true, |_, _| false, &mut graph) {
++	live_with::<M, u64>(init, properties).map(|(stats, _)| stats)
++}
++
++pub fn live_with<M: Fair, K: Matching<M>>(
++	init: M,
++	properties: &[Property<M>],
++) -> Result<(Stats, usize), Violation<M>> {
++	let mut graph = Graph::<M, K>::new(properties);
++	let (stats, nodes) = match search::<M, K>(init.clone(), true, |_, _| false, &mut graph) {
+@@ -185 +192 @@
+-	Ok(stats)
++	Ok((stats, graph.edges.len()))
+@@ -208 +215 @@
+-struct Graph<'p, M: Fair> {
++struct Graph<'p, M: Fair, K: Matching<M>> {
+@@ -210 +217 @@
+-	index: HashMap<u64, u32, BuildHasherDefault<Fingerprint>>,
++	index: K::Index,
+@@ -223,9 +230,3 @@
+-impl<M: Fair> Record<M> for Graph<'_, M> {
+-	fn visit(&mut self, fingerprint: u64, index: u32) -> bool {
+-		match self.index.entry(fingerprint) {
+-			Entry::Occupied(_) => false,
+-			Entry::Vacant(entry) => {
+-				entry.insert(index);
+-				true
+-			}
+-		}
++impl<M: Fair, K: Matching<M>> Record<M, K> for Graph<'_, M, K> {
++	fn visit(&mut self, state: &M, key: K::Probe, index: u32) -> bool {
++		K::insert(&mut self.index, state, key, index)
+@@ -245 +246 @@
+-	fn step(&mut self, state: &M, event: &M::Event, next: &M, fingerprint: u64) {
++	fn step(&mut self, state: &M, event: &M::Event, next: &M, key: K::Probe) {
+@@ -247 +248 @@
+-		let to = self.index[&fingerprint];
++		let to = K::get(&self.index, next, key).expect("step target visited");
+@@ -296 +297 @@
+-impl<'p, M: Fair> Graph<'p, M> {
++impl<'p, M: Fair, K: Matching<M>> Graph<'p, M, K> {
+@@ -300 +301 @@
+-			index: HashMap::default(),
++			index: K::Index::default(),
+@@ -563 +564,3 @@
+-				if next.step(event.clone(), &mut out).is_err() || self.index.get(&fingerprint(&next)) != Some(&to) {
++				if next.step(event.clone(), &mut out).is_err()
++					|| K::get(&self.index, &next, K::probe(&next)) != Some(to)
++				{
+@@ -607 +610,7 @@
+-	fn count<M: Fair>(&mut self, graph: &Graph<'_, M>, scc: &[u32], g: u32, group: &[Option<u32>]) {
++	fn count<M: Fair>(
++		&mut self,
++		graph: &Graph<'_, M, impl Matching<M>>,
++		scc: &[u32],
++		g: u32,
++		group: &[Option<u32>],
++	) {
+@@ -662 +671 @@
+-		graph: &Graph<'_, M>,
++		graph: &Graph<'_, M, impl Matching<M>>,
+@@ -715 +724 @@
+-	fn open<M: Fair>(&mut self, v: u32, graph: &Graph<'_, M>) {
++	fn open<M: Fair>(&mut self, v: u32, graph: &Graph<'_, M, impl Matching<M>>) {

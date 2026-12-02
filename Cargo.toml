@@ -8,6 +8,7 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/kixel-ai/rust2"
 keywords = ["model-checking", "state-machine", "verification", "tla"]
 categories = ["development-tools::testing"]
+exclude = ["/bench"]
 
 [workspace]
 # Its own workspace on the repo's stable toolchain, apart from the translators' nightly.
