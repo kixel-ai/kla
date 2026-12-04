@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Build the checker overlay and measure one search per process."""
+"""Build the workloads against this checkout's kla and measure one search per process."""
 
 import argparse
 import csv
-import io
+import json
 import os
 from pathlib import Path
 import shutil
@@ -15,11 +15,10 @@ from urllib.request import urlopen
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
-KLA = "7d8cecd1b280e38ffd105a0ee87d7293daf2086d"
 KIO = "83330d603dbf330eee226e95672456e012776d57"
 MOQ = "6287d5a4e501103ea420583381a78dd3e3da0389"
 CASES = {"spans": None, "credit-live": 41_622, "credit-streams": 296_373, "credit-four": None}
-STRATEGIES = ("64", "128", "exact")
+STRATEGIES = ("128", "exact")
 CHECKERS = ("check", "live")
 
 
@@ -71,23 +70,13 @@ impl kla::Fair for Spans {
 	), encoding="utf-8")
 	manifest = moq / "Cargo.toml"
 	manifest.write_text(manifest.read_text(encoding="utf-8").replace(
-		"[dependencies]\n", '[dependencies]\nkla = { path = "../../../kla" }\n', 1,
+		"[dependencies]\n", f'[dependencies]\nkla = {{ path = {json.dumps(str(ROOT / "kla"))} }}\n', 1,
 	), encoding="utf-8")
 
 
 def prepare(work):
 	runner = work / "runner"
 	runner.mkdir(parents=True, exist_ok=True)
-	archive = command("git", "archive", KLA, "kla", cwd=ROOT, capture_output=True).stdout
-	with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
-		tar.extractall(work, filter="data")
-	checker = work / "kla"
-	# Keep Git from resolving the patch paths against the enclosing repository.
-	env = os.environ | {"GIT_CEILING_DIRECTORIES": str(work)}
-	command("git", "apply", "--unidiff-zero", HERE / "checker.patch", cwd=checker, env=env)
-	shutil.copyfile(HERE / "matching.rs", checker / "src" / "matching.rs")
-	with (checker / "Cargo.toml").open("a", encoding="utf-8") as manifest:
-		manifest.write('\n[dependencies]\nhashbrown = "=0.17.2"\nsiphasher = "=1.0.4"\n')
 	add_spans(work, runner)
 
 	# Use only the model and its environment from kio's lab.
@@ -96,11 +85,19 @@ def prepare(work):
 		path = runner / "src" / name
 		path.parent.mkdir(parents=True, exist_ok=True)
 		with urlopen(f"{source}/{name}") as response:
-			path.write_bytes(response.read().replace(b"kio::model", b"kla"))
+			source_text = response.read().replace(b"kio::model", b"kla")
+		if name == "send_credit/world.rs":
+			# The pinned model predates the step rule's event and outputs.
+			old = b"fn transition(&self, next: &Self)"
+			if source_text.count(old) != 1:
+				raise ValueError("world.rs: expected one transition rule to update")
+			source_text = source_text.replace(old, b"fn transition(&self, _: &Self::Event, next: &Self, _: &[Self::Output])")
+		path.write_bytes(source_text)
 	shutil.copyfile(HERE / "main.rs", runner / "src" / "main.rs")
 	(runner / "Cargo.toml").write_text(
 		'[package]\nname = "kla-state-matching"\nversion = "0.0.0"\n'
-		'edition = "2024"\npublish = false\n\n[dependencies]\nkla = { path = "../kla" }\n'
+		'edition = "2024"\npublish = false\n\n[dependencies]\n'
+		f'kla = {{ path = {json.dumps(str(ROOT / "kla"))} }}\n'
 		f'moq-net = {{ path = "../moq-{MOQ}/rs/moq-net", features = ["async"] }}\n\n'
 		"[target.'cfg(windows)'.dependencies]\n"
 		'windows-sys = { version = "=0.61.2", features = ["Win32_System_ProcessStatus", "Win32_System_Threading"] }\n'
@@ -112,15 +109,14 @@ def prepare(work):
 
 def measure(binary, case, checker, strategy):
 	result = command(binary, case, checker, strategy, cwd=binary.parent, stdout=subprocess.PIPE, text=True)
-	verdict, states, steps, inline_bytes, edges, seconds, peak_bytes = result.stdout.strip().split(",")
+	verdict, states, steps, inline_bytes, seconds, peak_bytes = result.stdout.strip().split(",")
 	states, steps, inline_bytes, peak_bytes = map(int, (states, steps, inline_bytes, peak_bytes))
 	seconds = float(seconds)
-	edges = int(edges) if checker == "live" else None
 	if verdict != "pass" or states <= 0 or seconds <= 0 or peak_bytes <= 0:
 		raise ValueError(f"invalid measurement for {case}/{checker}/{strategy}")
 	if case == "spans" and steps != states - 1:
 		raise ValueError("spans: each nonempty history should have one predecessor")
-	return verdict, states, steps, inline_bytes, edges, seconds, states / seconds, peak_bytes, peak_bytes / states
+	return verdict, states, steps, inline_bytes, seconds, states / seconds, peak_bytes, peak_bytes / states
 
 
 def main():
@@ -137,15 +133,13 @@ def main():
 	command("cargo", "build", "--release", "--target-dir", work / "target", cwd=runner)
 	name = "kla-state-matching.exe" if os.name == "nt" else "kla-state-matching"
 	binary = work / "target" / "release" / name
-	command(binary, "collision", cwd=binary.parent)
 	writer = csv.writer(sys.stdout, lineterminator="\n")
 	writer.writerow((
-		"case", "checker", "matching", "run", "verdict", "states", "steps", "inline_bytes", "graph_edges",
+		"case", "checker", "matching", "run", "verdict", "states", "steps", "inline_bytes",
 		"seconds", "states_per_second", "peak_rss_bytes", "peak_bytes_per_state",
 	))
 	for case in args.case or CASES:
 		expected = None
-		expected_edges = None
 		for run in range(args.runs):
 			# Rotate which strategy goes first, with one process running at a time.
 			order = STRATEGIES[run % len(STRATEGIES):] + STRATEGIES[:run % len(STRATEGIES)]
@@ -157,12 +151,6 @@ def main():
 						expected = counts
 					if counts != expected or (CASES[case] is not None and row[1] != CASES[case]):
 						raise ValueError(f"{case}/{checker}/{strategy}: unexpected verdict or counts {counts}")
-					if checker == "live":
-						edges = row[4]
-						if expected_edges is None:
-							expected_edges = edges
-						if edges != expected_edges:
-							raise ValueError(f"{case}/{checker}/{strategy}: unexpected edge count {edges}")
 					writer.writerow((case, checker, strategy, run + 1, *row))
 					sys.stdout.flush()
 

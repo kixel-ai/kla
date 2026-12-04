@@ -4,19 +4,21 @@ An exhaustive, breadth-first model checker for pure Rust state machines.
 
 A `Machine` is a `Clone + Eq + Hash` value advanced one event at a time, which never blocks,
 sleeps, or reads a clock. `Explore` closes it with an environment that lists every event it may
-offer, and `kla::check` visits every reachable state. It checks the machine's invariant, a rule
-about each step's event, resulting state, and outputs, and a rule about each state where nothing
-is enabled. A broken rule comes back with a shortest trace to it. `kla::find` returns a shortest
-trace to a state a goal holds in, a witness that the search reaches what a rule is about. Each
-trace step records its event, resulting state, and outputs in emission order.
+offer, and `kla::checker(init).check()` visits every reachable state. It checks the machine's
+invariant, a rule about each step's event, resulting state, and outputs, and a rule about each
+state where nothing is enabled. A broken rule comes back with a shortest trace to it. `find`
+returns a shortest trace to a state a goal holds in, a witness that the search reaches what a
+rule is about. Each trace step records its event, resulting state, and outputs in emission order.
 
-It explores as TLC does: 64-bit fingerprints of visited states, level by level, with traces
-replayed from the initial state. It checks the Rust that production runs, so there is no
-separate spec to drift. On moq's `SendCredit.tla` it reaches exactly TLC's distinct states,
-250 to 2,900 times faster than single-worker TLC
-([kixel-ai/kio#26](https://github.com/kixel-ai/kio/pull/26)).
+It explores as TLC does: fingerprints of visited states, level by level, with traces replayed
+from the initial state. Its fingerprints are 128 bits, where TLC's 64 give about a 1 in 3,700
+chance of a collision at 100 M states. `kla::checker(init).exact()` tells states apart by `Eq`
+instead, at the cost of keeping each one, which a run needs where unequal states feed `Hash`
+the same input. It checks the Rust that production runs, so there is no separate spec to drift.
+On moq's `SendCredit.tla` it reaches exactly TLC's distinct states, 250 to 2,900 times faster
+than single-worker TLC ([kixel-ai/kio#26](https://github.com/kixel-ai/kio/pull/26)).
 
-`kla::live` checks the same rules, then temporal properties of whole behaviors: `<>P`
+`live` checks the same rules, then temporal properties of whole behaviors: `<>P`
 (eventually), `<>[]P` (settles), `[](P => <>Q)` (leads to, and with `P` always true `[]<>Q`,
 no livelock), and `<>[][A]_vars` (steps settle). Behaviors follow TLA+: one may stop
 stepping in any state, and the weak and strong fairness a `Fair` machine promises classes of
@@ -39,7 +41,7 @@ The API documentation has worked examples.
 [`ab8c8be`](https://github.com/stateright/stateright/commit/ab8c8be9341505e0f71edbe5dd88ed275bd976a4))
 is a Rust model checker for actor systems, with parallel breadth- and depth-first search,
 symmetry reduction, and a web explorer. Its `Property::eventually` does not cover liveness
-as `kla::live` does: it is checked only on paths that end, at a state with no successors or
+as kla's `live` does: it is checked only on paths that end, at a state with no successors or
 the search's boundary. A path closing a cycle is not treated as one that ends, so a behavior
 looping forever without reaching the condition passes, a false negative its documentation
 states, and a state reached by two paths keeps only the first path's progress. It has no
