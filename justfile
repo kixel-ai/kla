@@ -1,7 +1,7 @@
 #!/usr/bin/env just --justfile
 #
 # The model checker, invoked from the repo root as `just kla <recipe>`. Its own workspace
-# on the repo's stable toolchain.
+# on moq's stable toolchain, which its rust-toolchain.toml pins.
 
 set shell := ["bash", "-euo", "pipefail", "-c"]
 

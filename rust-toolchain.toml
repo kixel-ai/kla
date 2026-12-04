@@ -1,0 +1,5 @@
+[toolchain]
+# Matches moq's build toolchain: kla's, and the dev shell's default, which flake.nix reads
+# from this file. The repository root's pins the drivers' nightly instead.
+channel = "1.98.1"
+components = ["rustfmt", "clippy", "rust-src", "rust-analyzer", "llvm-tools"]
