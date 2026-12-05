@@ -21,6 +21,8 @@
 //! arrivals, or the search never ends. [`max_states`](Checker::max_states) and
 //! [`max_depth`](Checker::max_depth) stop a search that outgrows what it was meant to cover
 //! with a trace into the excess, rather than letting it exhaust memory.
+//! [`parallel`](Checker::parallel) and [`threads`](Checker::threads) run `check` and `find` on
+//! several threads for the same verdict and trace, given a `Send + Sync` machine.
 //!
 //! Like TLC, it keeps a fingerprint of every visited state rather than the state itself,
 //! here 128 bits, so a state [`check`](Checker::check) has expanded costs only its
@@ -96,14 +98,17 @@
 
 mod liveness;
 mod matching;
+mod parallel;
 
 pub use liveness::{Fair, Property};
 
 use std::collections::VecDeque;
 use std::fmt;
 use std::hash::Hash;
+use std::num::NonZeroUsize;
 
-use matching::{Exact, Matching, States, Wide};
+use matching::{Exact, Matching, Seen, Wide};
+use parallel::{Pass, Stop};
 
 /// A pure state machine: a value advanced one event at a time.
 ///
@@ -164,7 +169,8 @@ pub struct Stats {
 	pub generated: usize,
 	/// The longest of the shortest paths to a state, in steps.
 	pub depth: usize,
-	/// The most states waiting to be expanded at once.
+	/// The most states waiting to be expanded at once; for a search on
+	/// [several threads](Checker::threads) that passes, the most states in one level.
 	pub queue: usize,
 }
 
@@ -305,20 +311,39 @@ pub fn checker<M: Machine>(init: M) -> Checker<M> {
 		init,
 		exact: false,
 		bounds: Bounds::default(),
+		searches: Full,
 	}
 }
 
 /// A search from an initial state, configured and then run by
-/// [`check`](Checker::check), [`find`](Checker::find), or [`live`](Checker::live).
+/// [`check`](Checker::check), [`find`](Checker::find), or [`live`](Checker::live), where
+/// `S` says which of them it may run.
 #[must_use = "a checker searches only when run"]
-pub struct Checker<M> {
+pub struct Checker<M, S = Full> {
 	pub(crate) init: M,
 	pub(crate) exact: bool,
 	pub(crate) bounds: Bounds,
+	searches: S,
 }
 
+/// A [`Checker`] that may run every search, [`live`](Checker::live) included, on one thread.
+#[derive(Clone, Copy, Debug)]
+pub struct Full;
+
+/// A [`Checker`] that runs only safety searches, [`check`](Checker::check) and
+/// [`find`](Checker::find), on [several threads](Checker::threads).
+#[derive(Clone, Copy, Debug)]
+pub struct Safety {
+	threads: NonZeroUsize,
+	/// The states in a level worth another thread, which tests lower to 1.
+	spread: usize,
+}
+
+/// The states in a level worth another thread: fewer cost more to spawn it than it saves.
+const SPREAD: usize = 128;
+
 /// The bounds a search stops at.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Bounds {
 	states: Option<usize>,
 	depth: Option<usize>,
@@ -326,7 +351,7 @@ pub(crate) struct Bounds {
 	levels: Option<usize>,
 }
 
-impl<M: Machine> Checker<M> {
+impl<M: Machine, S> Checker<M, S> {
 	/// Tell visited states apart by `Eq`, keeping a clone of each, rather than by a 128-bit
 	/// fingerprint of their `Hash`. Required where unequal states can feed `Hash` the same
 	/// input, which a fingerprint of any width cannot tell apart.
@@ -349,6 +374,127 @@ impl<M: Machine> Checker<M> {
 	pub fn max_depth(mut self, d: usize) -> Self {
 		self.bounds.depth = Some(d);
 		self
+	}
+}
+
+impl<M: Machine + Send + Sync, S> Checker<M, S> {
+	/// Search on as many threads as the host runs at once
+	/// ([`available_parallelism`](std::thread::available_parallelism), or one where that is
+	/// unknown), as [`threads`](Checker::threads) does.
+	///
+	/// ```compile_fail,E0599
+	/// # use kla::{Disabled, Explore, Fair, Machine};
+	/// # #[derive(Clone, PartialEq, Eq, Hash)]
+	/// # struct Idle;
+	/// # impl Machine for Idle {
+	/// #     type Event = ();
+	/// #     type Output = ();
+	/// #     fn step(&mut self, (): (), _: &mut Vec<()>) -> Result<(), Disabled> {
+	/// #         Err(Disabled)
+	/// #     }
+	/// # }
+	/// # impl Explore for Idle {
+	/// #     fn events(&self, _: &mut Vec<()>) {}
+	/// # }
+	/// # impl Fair for Idle {
+	/// #     type Class = ();
+	/// #     fn fairness(&self, (): &()) -> Option<()> {
+	/// #         None
+	/// #     }
+	/// #     fn strong((): &()) -> bool {
+	/// #         false
+	/// #     }
+	/// # }
+	/// // Liveness runs on one thread only.
+	/// let _ = kla::checker(Idle).parallel().live(&[]);
+	/// ```
+	pub fn parallel(self) -> Checker<M, Safety> {
+		self.threads(std::thread::available_parallelism().unwrap_or(NonZeroUsize::MIN))
+	}
+
+	/// Search on `n` threads, running [`check`](Checker::check) and [`find`](Checker::find)
+	/// only.
+	///
+	/// The search expands each level of states on every thread at once, then the next. It
+	/// visits the same states and reports the same verdict, trace, and counts as one thread
+	/// does, except that a passing search's [`Stats::queue`] counts the largest level. Like a
+	/// [`check`](Checker::check) that stops, it keeps no way into any state, and once it stops
+	/// it searches again to there on one thread to build the trace. The machine must be
+	/// `Send + Sync`, and a [`find`](Checker::find) goal `Sync`. The threads get Rust's default
+	/// stack size, which `RUST_MIN_STACK` raises for a machine that recurses deeply.
+	///
+	/// [`live`](Checker::live) runs on one thread only, so it is not offered here:
+	///
+	/// ```compile_fail,E0599
+	/// # use kla::{Disabled, Explore, Fair, Machine};
+	/// # #[derive(Clone, PartialEq, Eq, Hash)]
+	/// # struct Idle;
+	/// # impl Machine for Idle {
+	/// #     type Event = ();
+	/// #     type Output = ();
+	/// #     fn step(&mut self, (): (), _: &mut Vec<()>) -> Result<(), Disabled> {
+	/// #         Err(Disabled)
+	/// #     }
+	/// # }
+	/// # impl Explore for Idle {
+	/// #     fn events(&self, _: &mut Vec<()>) {}
+	/// # }
+	/// # impl Fair for Idle {
+	/// #     type Class = ();
+	/// #     fn fairness(&self, (): &()) -> Option<()> {
+	/// #         None
+	/// #     }
+	/// #     fn strong((): &()) -> bool {
+	/// #         false
+	/// #     }
+	/// # }
+	/// let threads = std::num::NonZeroUsize::new(4).unwrap();
+	/// let _ = kla::checker(Idle).threads(threads).live(&[]);
+	/// ```
+	///
+	/// while a check of the same machine runs on several threads:
+	///
+	/// ```
+	/// # use kla::{Disabled, Explore, Fair, Machine};
+	/// # #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+	/// # struct Idle;
+	/// # impl Machine for Idle {
+	/// #     type Event = ();
+	/// #     type Output = ();
+	/// #     fn step(&mut self, (): (), _: &mut Vec<()>) -> Result<(), Disabled> {
+	/// #         Err(Disabled)
+	/// #     }
+	/// # }
+	/// # impl Explore for Idle {
+	/// #     fn events(&self, _: &mut Vec<()>) {}
+	/// #     fn quiet(&self) -> Result<(), &'static str> {
+	/// #         Ok(())
+	/// #     }
+	/// # }
+	/// # impl Fair for Idle {
+	/// #     type Class = ();
+	/// #     fn fairness(&self, (): &()) -> Option<()> {
+	/// #         None
+	/// #     }
+	/// #     fn strong((): &()) -> bool {
+	/// #         false
+	/// #     }
+	/// # }
+	/// let threads = std::num::NonZeroUsize::new(4).unwrap();
+	/// kla::checker(Idle).threads(threads).check().unwrap();
+	/// kla::checker(Idle).parallel().check().unwrap();
+	/// kla::checker(Idle).live(&[]).unwrap();
+	/// ```
+	pub fn threads(self, n: NonZeroUsize) -> Checker<M, Safety> {
+		Checker {
+			init: self.init,
+			exact: self.exact,
+			bounds: self.bounds,
+			searches: Safety {
+				threads: n,
+				spread: SPREAD,
+			},
+		}
 	}
 }
 
@@ -401,17 +547,128 @@ impl<M: Explore> Checker<M> {
 				&mut nodes,
 			)
 		};
-		match found {
-			Search::Found(end) => Ok(Some(trace(&self.init, &nodes, end))),
-			Search::Exceeded(bound, stats, end) => Err(Exceeded {
-				bound,
-				stats,
-				trace: trace(&self.init, &nodes, end),
-			}),
-			Search::Done(_) => Ok(None),
-			Search::Broken(..) => unreachable!("rules are not checked"),
+		witness(&self.init, &nodes, found)
+	}
+}
+
+impl<M: Explore + Send + Sync> Checker<M, Safety> {
+	/// As [`check`](Checker::check) on one thread, on the [threads](Checker::threads) set.
+	///
+	/// # Panics
+	///
+	/// As on one thread, or if the search on one thread finds no verdict where the one on
+	/// several stopped, because [`events`](Explore::events) or [`step`](Machine::step) is not
+	/// deterministic or `Hash` skips a field that `Eq` compares. Unlike on one thread, it does
+	/// not check that the second search stops for the same reason as the first.
+	pub fn check(self) -> Result<Stats, Error<M>> {
+		let Safety { threads, spread } = self.searches;
+		if self.exact {
+			check_parallel::<M, Exact>(&self.init, self.bounds, threads, spread)
+		} else {
+			check_parallel::<M, Wide>(&self.init, self.bounds, threads, spread)
 		}
 	}
+
+	/// As [`find`](Checker::find) on one thread, on the [threads](Checker::threads) set. A
+	/// goal that holds is asked again by the search on one thread, so it must answer the same
+	/// for the same state and quietness each time.
+	///
+	/// # Panics
+	///
+	/// As [`check`](Checker::check) on several threads.
+	pub fn find(self, goal: impl Fn(&M, bool) -> bool + Sync) -> Result<Option<Trace<M>>, Exceeded<M>> {
+		let Safety { threads, spread } = self.searches;
+		if self.exact {
+			find_parallel::<M, Exact>(&self.init, self.bounds, goal, threads, spread)
+		} else {
+			find_parallel::<M, Wide>(&self.init, self.bounds, goal, threads, spread)
+		}
+	}
+}
+
+/// What [`find`](Checker::find) reports of a search, its trace replayed along `nodes`.
+fn witness<M: Explore>(init: &M, nodes: &[Node], search: Search<M>) -> Result<Option<Trace<M>>, Exceeded<M>> {
+	match search {
+		Search::Found(end) => Ok(Some(trace(init, nodes, end))),
+		Search::Exceeded(bound, stats, end) => Err(Exceeded {
+			bound,
+			stats,
+			trace: trace(init, nodes, end),
+		}),
+		Search::Done(_) => Ok(None),
+		Search::Broken(..) => unreachable!("rules are not checked"),
+	}
+}
+
+/// Search on several threads keeping no way into any state, then, if that stops, on one
+/// thread keeping them up to where it stopped.
+fn check_parallel<M, K>(init: &M, bounds: Bounds, threads: NonZeroUsize, spread: usize) -> Result<Stats, Error<M>>
+where
+	M: Explore + Send + Sync,
+	K: Matching<M>,
+	K::Key: Send,
+{
+	let no_goal = |_: &M, _| false;
+	let stop = match parallel::pass::<M, K>(init, bounds, true, &no_goal, threads, spread) {
+		Pass::Done(stats) => return Ok(stats),
+		Pass::Stopped(stop) => stop,
+	};
+	let mut nodes = Vec::new();
+	let replay = replay::<M, K>(init, bounds, stop, true, no_goal, &mut nodes);
+	verdict(init, &nodes, replay)
+}
+
+/// As [`check_parallel`], for a goal rather than the rules.
+fn find_parallel<M, K>(
+	init: &M,
+	bounds: Bounds,
+	goal: impl Fn(&M, bool) -> bool + Sync,
+	threads: NonZeroUsize,
+	spread: usize,
+) -> Result<Option<Trace<M>>, Exceeded<M>>
+where
+	M: Explore + Send + Sync,
+	K: Matching<M>,
+	K::Key: Send,
+{
+	let stop = match parallel::pass::<M, K>(init, bounds, false, &goal, threads, spread) {
+		Pass::Done(_) => return Ok(None),
+		Pass::Stopped(stop) => stop,
+	};
+	let mut nodes = Vec::new();
+	let replay = replay::<M, K>(init, bounds, stop, false, goal, &mut nodes);
+	witness(init, &nodes, replay)
+}
+
+/// Search on one thread for the verdict where a search on several stopped, keeping each
+/// state's way in in `nodes`; if it reaches none, panic as a thread of the first search did.
+///
+/// One thread reaches it by the level after the one that stopped: a step out of that level past
+/// the state bound may follow other admitted states than on several threads, and one thread then
+/// still expands the states it admitted, a level deeper, for their quiet rule and the goal.
+fn replay<M: Explore, K: Matching<M>>(
+	init: &M,
+	bounds: Bounds,
+	stop: Stop,
+	rules: bool,
+	goal: impl Fn(&M, bool) -> bool,
+	nodes: &mut Vec<Node>,
+) -> Search<M> {
+	let bounds = Bounds {
+		levels: Some(stop.level + 1),
+		..bounds
+	};
+	let replay = search(init, bounds, rules, goal, &mut Visited::<M, K>::default(), nodes);
+	if let Search::Done(_) = replay {
+		if let Some(panic) = stop.panic {
+			std::panic::resume_unwind(panic);
+		}
+		panic!(
+			"a search on one thread found no verdict where the one on several stopped: `events`, \
+			 `step`, or the goal is not deterministic, or `Hash` skips a field `Eq` compares"
+		);
+	}
+	replay
 }
 
 fn check<M: Explore, K: Matching<M>>(init: &M, bounds: Bounds) -> Result<Stats, Error<M>> {
@@ -537,21 +794,21 @@ trait Record<M: Machine, K: Matching<M>> {
 }
 
 /// The visited set of a safety search.
-struct Visited<M, K: Matching<M>>(States<M, K, ()>);
+struct Visited<M, K: Matching<M>>(Seen<M, K>);
 
 impl<M, K: Matching<M>> Default for Visited<M, K> {
 	fn default() -> Self {
-		Self(States::default())
+		Self(Seen::default())
 	}
 }
 
 impl<M: Machine, K: Matching<M>> Record<M, K> for Visited<M, K> {
 	fn visit(&mut self, state: &M, probe: K::Probe, _: u32) -> bool {
-		self.0.insert(state, probe, ())
+		self.0.insert_mut(state, probe)
 	}
 
 	fn seen(&self, state: &M, probe: K::Probe) -> bool {
-		self.0.get(state, probe).is_some()
+		self.0.contains(state, probe)
 	}
 
 	fn expand(&mut self, _: &M) {}
@@ -815,6 +1072,7 @@ mod tests {
 	use std::cell::Cell;
 	use std::collections::HashMap;
 	use std::rc::Rc;
+	use std::sync::Arc;
 
 	use super::*;
 
@@ -1227,7 +1485,7 @@ mod tests {
 	#[derive(Clone)]
 	struct Net {
 		at: u8,
-		spec: Rc<Spec>,
+		spec: Arc<Spec>,
 	}
 
 	struct Spec {
@@ -1365,7 +1623,7 @@ mod tests {
 			let spec = Spec { edges, broken, merged };
 			let init = Net {
 				at: 0,
-				spec: Rc::new(spec),
+				spec: Arc::new(spec),
 			};
 			let bounds = Bounds {
 				states: (next(3) == 0).then(|| next(nodes + 1) as usize),
@@ -1377,6 +1635,7 @@ mod tests {
 					init: init.clone(),
 					exact,
 					bounds,
+					searches: Full,
 				};
 				let got = outcome(checker.check());
 				let expected = if exact {
@@ -1407,6 +1666,267 @@ mod tests {
 		] {
 			assert!(seen.get(kind).is_some_and(|&n| n >= 200), "{kind}: {seen:?}");
 		}
+	}
+
+	/// A verdict as [`outcome`] gives it, leaving out a passing search's queue, which counts
+	/// the largest level on several threads.
+	fn parity(result: Result<Stats, Error<Net>>) -> String {
+		match result {
+			Ok(stats) => format!("pass {} {} {}", stats.distinct, stats.generated, stats.depth),
+			result => outcome(result),
+		}
+	}
+
+	/// A witness, or the bound passed, with every trace step's event and state.
+	fn witness(result: Result<Option<Trace<Net>>, Exceeded<Net>>) -> String {
+		let steps = |trace: &Trace<Net>| -> Vec<(usize, u8)> {
+			trace.steps.iter().map(|step| (step.event, step.state.at)).collect()
+		};
+		match result {
+			Ok(Some(trace)) => format!("found {:?}", steps(&trace)),
+			Ok(None) => "none".to_string(),
+			Err(exceeded) => format!("{:?} {:?} {:?}", exceeded.bound, exceeded.stats, steps(&exceeded.trace)),
+		}
+	}
+
+	/// Random graphs, rules, goals, and bounds: on 1 to 8 threads, each level spread over all
+	/// of them, `check` and `find` report exactly what one thread does.
+	#[test]
+	fn threads_report_what_one_thread_does() {
+		let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+		let mut next = move |bound: u64| {
+			seed ^= seed << 13;
+			seed ^= seed >> 7;
+			seed ^= seed << 17;
+			seed % bound
+		};
+		let mut seen = HashMap::<String, usize>::new();
+		for _ in 0..800 {
+			let nodes = 1 + next(48);
+			let edges = (0..next(2 * nodes))
+				.map(|_| (next(nodes) as u8, next(nodes) as u8))
+				.collect();
+			// Quiet twice as likely, since only a node with no edge out breaks it.
+			let rules = [Rule::Invariant, Rule::Transition, Rule::Quiet, Rule::Quiet];
+			let broken = (0..next(4))
+				.map(|_| (rules[next(4) as usize], next(nodes) as u8))
+				.collect();
+			// A fingerprint keeps whichever merged state a thread reaches first, so only exact
+			// matching merges states in `Hash`.
+			let merged = if next(2) == 0 { u8::MAX } else { next(nodes) as u8 };
+			let spec = Spec { edges, broken, merged };
+			let init = Net {
+				at: 0,
+				spec: Arc::new(spec),
+			};
+			let bounds = Bounds {
+				states: (next(3) == 0).then(|| next(nodes + 1) as usize),
+				depth: (next(3) == 0).then(|| next(6) as usize),
+				levels: None,
+			};
+			let goal = next(nodes) as u8;
+			let goal = move |net: &Net, quiet: bool| net.at == goal && (quiet || goal.is_multiple_of(2));
+			for exact in [false, true] {
+				if !exact && merged != u8::MAX {
+					continue;
+				}
+				fn checker<S>(init: &Net, exact: bool, bounds: Bounds, searches: S) -> Checker<Net, S> {
+					Checker {
+						init: init.clone(),
+						exact,
+						bounds,
+						searches,
+					}
+				}
+				let expected = parity(checker(&init, exact, bounds, Full).check());
+				let expected_find = witness(checker(&init, exact, bounds, Full).find(goal));
+				for threads in [1, 3, 8] {
+					let threads = Safety {
+						threads: NonZeroUsize::new(threads).unwrap(),
+						spread: 1,
+					};
+					let context = || format!("{threads:?} {:?} {:?} {bounds:?}", init.spec.edges, init.spec.broken);
+					let many = || checker(&init, exact, bounds, threads);
+					assert_eq!(parity(many().check()), expected, "{}", context());
+					assert_eq!(witness(many().find(goal)), expected_find, "{}", context());
+				}
+				for kind in [&expected, &expected_find] {
+					let kind = kind.split([' ', '(']).next().unwrap();
+					*seen.entry(kind.to_string()).or_default() += 1;
+				}
+			}
+		}
+		// Every verdict is well represented.
+		for kind in [
+			"pass",
+			"invariant",
+			"transition",
+			"Deadlock",
+			"States",
+			"Depth",
+			"found",
+			"none",
+		] {
+			assert!(seen.get(kind).is_some_and(|&n| n >= 20), "{kind}: {seen:?}");
+		}
+	}
+
+	/// Four counters, each stepped up to `cap` or reset, the invariant broken where they sum to
+	/// `broken`.
+	#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+	struct Counters {
+		n: [u8; 4],
+		cap: u8,
+		broken: u16,
+	}
+
+	impl Machine for Counters {
+		type Event = (usize, bool);
+		type Output = ();
+
+		fn step(&mut self, (i, reset): (usize, bool), _: &mut Vec<()>) -> Result<(), Disabled> {
+			match reset {
+				true if self.n[i] == 0 => return Err(Disabled),
+				true => self.n[i] = 0,
+				false if self.n[i] == self.cap => return Err(Disabled),
+				false => self.n[i] += 1,
+			}
+			Ok(())
+		}
+
+		fn invariant(&self) -> Result<(), &'static str> {
+			if self.n.iter().map(|&n| u16::from(n)).sum::<u16>() == self.broken {
+				Err("Sum")
+			} else {
+				Ok(())
+			}
+		}
+	}
+
+	impl Explore for Counters {
+		fn events(&self, out: &mut Vec<(usize, bool)>) {
+			out.extend((0..4).flat_map(|i| [(i, false), (i, true)]));
+		}
+	}
+
+	/// Tens of thousands of states, in levels wide enough for every thread, through the public
+	/// builder: each thread count visits the same states and reports the same trace as one.
+	#[test]
+	fn threads_agree_on_a_larger_machine() {
+		let counters = |broken| Counters {
+			n: [0; 4],
+			cap: 11,
+			broken,
+		};
+		let one = checker(counters(u16::MAX)).check().unwrap();
+		assert_eq!((one.distinct, one.depth), (12 * 12 * 12 * 12, 44));
+		let trace = |result: Result<Stats, Error<Counters>>| -> Vec<(usize, bool)> {
+			violation(result).trace.steps.iter().map(|step| step.event).collect()
+		};
+		let expected = trace(checker(counters(40)).check());
+		assert_eq!(expected.len(), 40);
+		for threads in [1, 8] {
+			let threads = NonZeroUsize::new(threads).unwrap();
+			for exact in [false, true] {
+				let many = |broken| {
+					let checker = checker(counters(broken)).threads(threads);
+					if exact { checker.exact() } else { checker }
+				};
+				let stats = many(u16::MAX).check().unwrap();
+				assert_eq!(
+					(stats.distinct, stats.generated, stats.depth),
+					(one.distinct, one.generated, one.depth)
+				);
+				assert_eq!(trace(many(40).check()), expected);
+				let found = many(u16::MAX).find(|c, _| c.n == [11, 10, 9, 8]).unwrap().unwrap();
+				assert_eq!(found.steps.len(), 38);
+			}
+		}
+		// The bound falls inside a level, whose states threads admit in any order; the search on
+		// one thread then decides which it admits.
+		let bounded = checker(counters(u16::MAX)).max_states(5_000).check();
+		let Err(Error::Exceeded(expected)) = bounded else {
+			panic!("expected the state bound exceeded");
+		};
+		let Err(Error::Exceeded(many)) = checker(counters(u16::MAX)).max_states(5_000).parallel().check() else {
+			panic!("expected the state bound exceeded");
+		};
+		assert_eq!(many.stats, expected.stats);
+		assert_eq!(
+			many.trace.steps.iter().map(|step| step.event).collect::<Vec<_>>(),
+			expected.trace.steps.iter().map(|step| step.event).collect::<Vec<_>>()
+		);
+	}
+
+	/// A fan from 0 out to 1 through 8, where 5 breaks `step`'s contract, moving on to 9 as it
+	/// refuses, and 1 is a deadlock if `deadlock`.
+	#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+	struct Fan {
+		at: u8,
+		deadlock: bool,
+	}
+
+	impl Machine for Fan {
+		type Event = u8;
+		type Output = ();
+
+		fn step(&mut self, to: u8, _: &mut Vec<()>) -> Result<(), Disabled> {
+			match self.at {
+				0 => self.at = to,
+				5 => {
+					self.at = 9;
+					return Err(Disabled);
+				}
+				_ => return Err(Disabled),
+			}
+			Ok(())
+		}
+	}
+
+	impl Explore for Fan {
+		fn events(&self, out: &mut Vec<u8>) {
+			out.extend(1..=8);
+		}
+
+		fn quiet(&self) -> Result<(), &'static str> {
+			if self.deadlock && self.at == 1 {
+				Err("Deadlock")
+			} else {
+				Ok(())
+			}
+		}
+	}
+
+	fn fan(deadlock: bool) -> Checker<Fan, Safety> {
+		Checker {
+			init: Fan { at: 0, deadlock },
+			exact: false,
+			bounds: Bounds::default(),
+			searches: Safety {
+				threads: NonZeroUsize::new(4).unwrap(),
+				spread: 1,
+			},
+		}
+	}
+
+	#[test]
+	#[should_panic(expected = "`step` refused 1 but changed the machine")]
+	fn threads_report_a_thread_s_own_panic() {
+		let _ = fan(false).check();
+	}
+
+	#[test]
+	fn threads_report_a_verdict_one_thread_reaches_before_a_panic() {
+		// A thread may report 1's deadlock before another expands 5, so the replay is also given
+		// a saved panic directly.
+		let stop = Stop {
+			level: 1,
+			panic: Some(Box::new("a thread's panic")),
+		};
+		let init = Fan { at: 0, deadlock: true };
+		let replay = replay::<Fan, Wide>(&init, Bounds::default(), stop, true, |_, _| false, &mut Vec::new());
+		assert!(matches!(replay, Search::Broken("Deadlock", ..)));
+		assert_eq!(violation(fan(true).check()).rule, "Deadlock");
 	}
 
 	/// A choice between 1 and 2, listed in the opposite order on each call, so a second

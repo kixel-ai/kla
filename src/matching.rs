@@ -1,6 +1,8 @@
 //! How a search tells visited states apart: by a 128-bit fingerprint, or exactly by `Eq`.
 
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::marker::PhantomData;
+use std::sync::{Mutex, PoisonError};
 
 use hashbrown::HashTable;
 use hashbrown::hash_table::Entry;
@@ -17,6 +19,10 @@ pub(crate) trait Matching<M> {
 
 	/// Where a probe looks in a table.
 	fn hash(probe: Self::Probe) -> u64;
+
+	/// Which shard of a [`Seen`] a probe looks in, in its top bits, which must be independent
+	/// of the bits a table uses from [`hash`](Matching::hash).
+	fn shard(probe: Self::Probe) -> u64;
 
 	/// Whether `key` was kept of `state`, whose probe is `probe`.
 	fn matches(key: &Self::Key, state: &M, probe: Self::Probe) -> bool;
@@ -47,6 +53,10 @@ impl<M: Hash> Matching<M> for Wide {
 		probe[0]
 	}
 
+	fn shard(probe: [u64; 2]) -> u64 {
+		probe[1]
+	}
+
 	fn matches(key: &[u64; 2], _: &M, probe: [u64; 2]) -> bool {
 		*key == probe
 	}
@@ -73,6 +83,12 @@ impl<M: Clone + Eq + Hash> Matching<M> for Exact {
 
 	fn hash(probe: u64) -> u64 {
 		probe
+	}
+
+	fn shard(probe: u64) -> u64 {
+		// A table reads the low bits for a slot and the top 7 for a tag; these are neither
+		// below 2^47 slots, as the shard reads bits 47 to 56.
+		probe << 7
 	}
 
 	fn matches(key: &M, state: &M, _: u64) -> bool {
@@ -126,5 +142,68 @@ impl<M, K: Matching<M>, V> States<M, K, V> {
 		self.0
 			.find(K::hash(probe), |(key, _)| K::matches(key, state, probe))
 			.map(|(_, value)| value)
+	}
+}
+
+/// How many shards a [`Seen`] splits into, a power of two.
+const SHARDS: usize = 1 << 10;
+
+/// The visited states of a safety search, split by probe into shards, each behind its own lock,
+/// so threads mark states concurrently and rarely wait on each other. Each shard grows on its
+/// own, so a growing table holds two copies of one shard rather than of the whole table.
+pub(crate) struct Seen<M, K: Matching<M>> {
+	shards: Box<[Shard<K::Key>]>,
+	states: PhantomData<fn(&M)>,
+}
+
+/// A cache line each, so threads locking neighboring shards do not contend for one.
+#[repr(align(64))]
+struct Shard<T>(Mutex<HashTable<T>>);
+
+impl<M, K: Matching<M>> Default for Seen<M, K> {
+	fn default() -> Self {
+		Self {
+			shards: (0..SHARDS).map(|_| Shard(Mutex::new(HashTable::new()))).collect(),
+			states: PhantomData,
+		}
+	}
+}
+
+// A poisoned lock is taken anyway: the panic that poisoned it is what the search reports, and
+// hashbrown leaves a table valid when a `Hash` or `Clone` it calls panics.
+impl<M, K: Matching<M>> Seen<M, K> {
+	fn shard(&self, probe: K::Probe) -> &Mutex<HashTable<K::Key>> {
+		&self.shards[(K::shard(probe) >> (64 - SHARDS.trailing_zeros())) as usize].0
+	}
+
+	/// Mark `state` visited, returning whether it is new.
+	pub(crate) fn insert(&self, state: &M, probe: K::Probe) -> bool {
+		let mut table = self.shard(probe).lock().unwrap_or_else(PoisonError::into_inner);
+		insert::<M, K>(&mut table, state, probe)
+	}
+
+	/// Mark `state` visited, returning whether it is new, without locking.
+	pub(crate) fn insert_mut(&mut self, state: &M, probe: K::Probe) -> bool {
+		let index = (K::shard(probe) >> (64 - SHARDS.trailing_zeros())) as usize;
+		let table = self.shards[index].0.get_mut().unwrap_or_else(PoisonError::into_inner);
+		insert::<M, K>(table, state, probe)
+	}
+
+	/// Whether `state` was visited, marking nothing.
+	pub(crate) fn contains(&self, state: &M, probe: K::Probe) -> bool {
+		let table = self.shard(probe).lock().unwrap_or_else(PoisonError::into_inner);
+		table
+			.find(K::hash(probe), |key| K::matches(key, state, probe))
+			.is_some()
+	}
+}
+
+fn insert<M, K: Matching<M>>(table: &mut HashTable<K::Key>, state: &M, probe: K::Probe) -> bool {
+	match table.entry(K::hash(probe), |key| K::matches(key, state, probe), K::rehash) {
+		Entry::Occupied(_) => false,
+		Entry::Vacant(entry) => {
+			entry.insert(K::key(state, probe));
+			true
+		}
 	}
 }

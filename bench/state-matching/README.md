@@ -153,6 +153,45 @@ A passing 128-bit safety check now takes 32% less memory on the largest workload
 the alternating bit, whose events are larger, at the same throughput. A check that stops pays
 for the search to that point twice, and its second search keeps less than the first used to.
 
+## Parallel safety search
+
+`check` and `find` run on several threads through `.threads(n)` or `.parallel()`. Every thread
+expands states of the same level, claimed in small batches, and marks the states they reach in
+one visited set split into 1,024 shards, each behind its own lock. One thread runs the same
+sharded set, inserting without locking. A shard grows on its own, so a growing set holds two copies of one
+shard rather than of the whole table, which is what cut one thread's peak memory below. A search
+that stops searches again on one thread, as one-thread `check` does, for the trace.
+
+Medians of three runs per mode on one Windows 11 host with an Intel Core Ultra 7 260K (20 cores),
+shared with other work, before and after, in 128-bit / exact order. Every run passed with the
+same states and steps. `check` is one thread through the serial search; after it, `threads(n)`
+runs the parallel search. See the individual runs in [parallel.csv](parallel.csv).
+
+| Workload | Checker | Seconds | States/s | Peak bytes/state |
+| --- | --- | ---: | ---: | ---: |
+| Alternating bit | `check` before | 2.24 / 3.38 | 361,938 / 239,889 | 45.4 / 266.5 |
+| Alternating bit | `check` after | 2.34 / 3.32 | 346,016 / 243,960 | 41.3 / 236.3 |
+| Alternating bit | 1 thread | 2.35 / 3.59 | 344,732 / 225,772 | 46.7 / 235.1 |
+| Alternating bit | 2 threads | 1.43 / 2.13 | 567,520 / 380,204 | 47.9 / 227.1 |
+| Alternating bit | 4 threads | 0.76 / 1.21 | 1,060,276 / 667,649 | 49.1 / 228.6 |
+| Alternating bit | 8 threads | 0.49 / 0.80 | 1,655,292 / 1,012,669 | 50.4 / 233.1 |
+| SendCreditStreams | `check` before | 0.183 / 0.331 | 1,615,453 / 895,423 | 75.7 / 177.1 |
+| SendCreditStreams | `check` after | 0.185 / 0.324 | 1,598,257 / 915,603 | 74.2 / 143.1 |
+| SendCreditStreams | 8 threads | 0.057 / 0.076 | 5,194,259 / 3,896,748 | 80.9 / 154.0 |
+| SendCreditStreams, four groups | `check` before | 11.23 / 18.51 | 976,460 / 592,735 | 50.9 / 142.7 |
+| SendCreditStreams, four groups | `check` after | 11.82 / 19.03 | 928,384 / 576,495 | 40.3 / 105.1 |
+| SendCreditStreams, four groups | 1 thread | 11.58 / 19.44 | 947,390 / 564,394 | 46.5 / 111.4 |
+| SendCreditStreams, four groups | 2 threads | 6.67 / 10.61 | 1,645,278 / 1,033,650 | 44.1 / 109.3 |
+| SendCreditStreams, four groups | 4 threads | 3.38 / 5.45 | 3,245,558 / 2,012,468 | 43.7 / 108.3 |
+| SendCreditStreams, four groups | 8 threads | 2.08 / 3.09 | 5,262,948 / 3,550,183 | 43.5 / 108.7 |
+
+On the largest workload, 8 threads ran 5.6 / 6.3 times as fast as one, and one-thread `check`
+peaked at 21% / 26% less memory with the sharded set. Its throughput moved within the spread of
+runs on the shared host, where the locking one-thread parallel search ran as fast. The parallel
+search keeps two whole levels at the switch between them, where the serial one queues about one,
+so it peaks a little higher than one-thread `check`, still below `check` before. Larger thread
+counts were left unmeasured to keep the shared host's load down.
+
 ## Reproduce
 
 From the repository root on Linux, run:
@@ -170,7 +209,8 @@ quest gate python kla/bench/state-matching/run.py
 The runner builds one release binary against this checkout's kla, in
 `.tmp/kla-state-matching`, after pulling the pinned upstream models. It runs each sample in a
 fresh process and rotates the leading mode across sequential repeats. `--case` selects an
-individual workload and `--runs` changes the repeat count.
+individual workload, `--runs` changes the repeat count, and `--checker` selects `check`, `live`,
+or `threads-N`, by default `check` and `live`.
 
 Throughput divides distinct states by in-process time for the full search and verdict. Peak RSS
 comes from `VmHWM` in `/proc/self/status` on Linux and the peak working set on Windows. It

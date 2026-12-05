@@ -12,6 +12,11 @@ does; a machine meant to stop overrides it. A broken rule comes back with a shor
 what a rule is about. Each trace step records its event, resulting state, and outputs in
 emission order. `.max_states(n)` and `.max_depth(d)` stop a search that outgrows what its model
 was meant to cover with a trace into the excess, rather than letting it exhaust memory.
+`.parallel()` and `.threads(n)` run `check` and `find` on several threads, all expanding one
+level at a time over a sharded visited set, for the same verdict, trace, and counts as one
+thread, but for a passing search's `queue`, the largest level. Only they need a `Send + Sync` machine, and `live` after them does not compile, since it
+runs on one thread. On a 10.97 M-state model of moq's send credit, 8 threads checked it 5.6
+times as fast as one.
 
 A machine's `Hash` must feed every field its `Eq` compares: the checker takes states with equal
 fingerprints to be equal unless told `.exact()`.
