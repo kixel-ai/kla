@@ -128,6 +128,31 @@ with successors that don't exist.
 
 [`Machine::step`]: https://docs.rs/kla/latest/kla/trait.Machine.html#tymethod.step
 
+## Parentless safety search
+
+`check` used to keep every visited state's parent index and the event that reached it, which a
+passing run never reads. It now keeps only the visited set and the frontier. A check that stops
+frees both, then searches again to where it stopped, keeping a parent index and the event's
+position among the parent's events, 8 bytes a state with no event clone, and replays the trace.
+`find` and `live` keep those 8-byte entries from the start.
+
+Medians of three runs per mode on one Windows 11 host with an Intel Core Ultra 7 260K, before and
+after, in 128-bit / exact order. Every run passed with the same counts. See the individual runs in
+[parentless.csv](parentless.csv).
+
+| Workload | Checker | Peak bytes/state before | After | States/s before | After |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Group spans | Safety | 827 / 966 | 783 / 923 | 38,341 / 36,991 | 40,545 / 39,830 |
+| Alternating bit | Safety | 75.9 / 284.6 | 45.4 / 266.4 | 382,650 / 258,039 | 410,461 / 278,715 |
+| Alternating bit | Liveness | 243.9 / 437.2 | 222.2 / 412.8 | 349,967 / 224,332 | 357,261 / 237,358 |
+| SendCreditStreams | Safety | 102.9 / 194.8 | 76.2 / 173.5 | 1,888,474 / 1,034,983 | 1,963,981 / 1,048,298 |
+| SendCreditStreams, four groups | Safety | 74.7 / 158.8 | 50.9 / 142.7 | 1,089,220 / 627,006 | 1,082,655 / 629,616 |
+| SendCreditStreams, four groups | Liveness | 158.3 / 213.4 | 142.3 / 197.3 | 756,707 / 481,656 | 739,955 / 481,400 |
+
+A passing 128-bit safety check now takes 32% less memory on the largest workload and 40% less on
+the alternating bit, whose events are larger, at the same throughput. A check that stops pays
+for the search to that point twice, and its second search keeps less than the first used to.
+
 ## Reproduce
 
 From the repository root on Linux, run:

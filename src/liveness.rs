@@ -19,7 +19,7 @@ use std::hash::Hash;
 use std::num::NonZeroU32;
 
 use crate::matching::{Exact, Matching, States, Wide};
-use crate::{Bounds, Checker, Error, Explore, Node, Record, Search, Stats, Step, Violation, search, trace};
+use crate::{Bounds, Checker, Error, Explore, Node, Record, Stats, Step, Violation, path, search, verdict};
 
 /// A machine whose environment promises some of its events fairness.
 pub trait Fair: Explore {
@@ -102,7 +102,9 @@ impl<M: Fair> Checker<M> {
 	///
 	/// # Panics
 	///
-	/// If [`step`](crate::Machine::step) changes a machine it refuses an event in.
+	/// If [`step`](crate::Machine::step) changes a machine it refuses an event in, or if a
+	/// replay ends somewhere else because [`events`](Explore::events) or `step` is not
+	/// deterministic.
 	///
 	/// ```
 	/// use kla::{Disabled, Explore, Fair, Machine, Property};
@@ -192,12 +194,9 @@ impl<M: Fair> Checker<M> {
 
 fn live<M: Fair, K: Matching<M>>(init: M, bounds: Bounds, properties: &[Property<M>]) -> Result<Stats, Error<M>> {
 	let mut graph = Graph::<M, K>::new(properties);
-	let (stats, nodes) = match search(init.clone(), bounds, true, |_, _| false, &mut graph) {
-		Search::Done(stats, nodes) => (stats, nodes),
-		Search::Broken(violation) => return Err(Error::Violation(violation)),
-		Search::Exceeded(exceeded) => return Err(Error::Exceeded(exceeded)),
-		Search::Found(_) => unreachable!("nothing to find"),
-	};
+	let mut nodes = Vec::new();
+	let done = search(&init, bounds, true, |_, _| false, &mut graph, &mut nodes);
+	let stats = verdict(&init, &nodes, done)?;
 	graph.offsets.push(graph.edges.len());
 
 	// Nodes are in visiting order, so a parent precedes each child.
@@ -581,12 +580,16 @@ impl<'p, M: Fair, K: Matching<M>> Graph<'p, M, K> {
 
 	/// Replay a lasso from `init`, finding each hop's event by stepping into its edge's state
 	/// with its edge's class.
-	fn replay(&self, init: &M, nodes: &[Node<M::Event>], lasso: Lasso, rule: &'static str) -> Violation<M> {
-		let mut trace = trace(init, nodes, lasso.start, None);
+	fn replay(&self, init: &M, nodes: &[Node], lasso: Lasso, rule: &'static str) -> Violation<M> {
+		let mut trace = path(init, nodes, lasso.start);
 		let mut state = trace
 			.steps
 			.last()
 			.map_or_else(|| init.clone(), |step| step.state.clone());
+		assert!(
+			self.index.get(&state, K::probe(&state)) == Some(&lasso.start),
+			"a replayed path reached a different state: `events` or `step` is not deterministic"
+		);
 		let hop = |state: &mut M, e: usize| {
 			let Edge { to, class } = self.edges[e];
 			let mut events = Vec::new();

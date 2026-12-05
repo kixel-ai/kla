@@ -23,9 +23,11 @@
 //! with a trace into the excess, rather than letting it exhaust memory.
 //!
 //! Like TLC, it keeps a fingerprint of every visited state rather than the state itself,
-//! here 128 bits, so a state costs a fingerprint and the event that reached it once
-//! expanded, and it expands states level by level, so the first trace it finds to a broken
-//! rule is a shortest one. A trace is replayed from the initial state, as TLC re-explores.
+//! here 128 bits, so a state [`check`](Checker::check) has expanded costs only its
+//! fingerprint, and it expands states level by level, so the first trace it finds to a broken
+//! rule is a shortest one. A check that stops searches again to where it stopped, keeping each
+//! state's parent and which of its events led there, and replays the trace from the initial
+//! state, as TLC re-explores.
 //! "Every reachable state" holds up to fingerprint collisions, because the checker expands
 //! only the first state with a given fingerprint. For `n` states the chance of any collision
 //! is about `n² / 2¹²⁹`, about 10⁻²³ at 100 M states, where TLC's 64 bits give about 1 in
@@ -37,7 +39,7 @@
 //! fingerprint however wide, so all but the first go unchecked. A machine whose `Hash` skips
 //! such a field, or a run that wants no collision risk at all, asks for
 //! [`exact`](Checker::exact) matching: the checker then keeps a clone of every visited state
-//! and tells states apart by `Eq`, which on moq's largest model took 1.4 to 2.4 times the
+//! and tells states apart by `Eq`, which on moq's largest model took 1.4 to 2.8 times the
 //! memory and 1.4 to 1.9 times as long.
 //!
 //! ```
@@ -134,7 +136,9 @@ pub struct Disabled;
 pub trait Explore: Machine {
 	/// Push every event that may be enabled here; [`Machine::step`] refuses the rest. A refusal
 	/// costs a step attempt and no clone in a release build, so offering a superset is cheap
-	/// where refusing is.
+	/// where refusing is. Equal states must push the same events in the same order: a trace
+	/// replays each step by its event's position here, and the checker panics where a replay
+	/// goes another way.
 	fn events(&self, out: &mut Vec<Self::Event>);
 
 	/// Check a rule about an enabled `event`, the state it reaches, and the outputs it emits.
@@ -318,6 +322,8 @@ pub struct Checker<M> {
 pub(crate) struct Bounds {
 	states: Option<usize>,
 	depth: Option<usize>,
+	/// For a second search, the deepest level the first one expanded.
+	levels: Option<usize>,
 }
 
 impl<M: Machine> Checker<M> {
@@ -329,14 +335,17 @@ impl<M: Machine> Checker<M> {
 	}
 
 	/// Admit at most `n` distinct states, ending with [`Error::Exceeded`] once a step reaches
-	/// past them and every admitted state is checked.
+	/// past them and every admitted state is checked. Like any check that stops,
+	/// [`check`](Checker::check) then searches the admitted states again to build its trace.
 	pub fn max_states(mut self, n: usize) -> Self {
 		self.bounds.states = Some(n);
 		self
 	}
 
 	/// Admit no state more than `d` steps from the initial one, ending with [`Error::Exceeded`]
-	/// once a step reaches past them and every admitted state is checked.
+	/// once a step reaches past them and every admitted state is checked. Like any check that
+	/// stops, [`check`](Checker::check) then searches the admitted states again to build its
+	/// trace.
 	pub fn max_depth(mut self, d: usize) -> Self {
 		self.bounds.depth = Some(d);
 		self
@@ -346,15 +355,19 @@ impl<M: Machine> Checker<M> {
 impl<M: Explore> Checker<M> {
 	/// Visit every reachable state, checking every rule, and stop at the first broken one.
 	///
+	/// A passing check keeps no path to any state. One that stops searches again up to where
+	/// it stopped, keeping each state's way in, to replay the trace.
+	///
 	/// # Panics
 	///
-	/// If [`step`](Machine::step) changes a machine it refuses an event in.
+	/// If [`step`](Machine::step) changes a machine it refuses an event in, or if the second
+	/// search or the replay ends somewhere else because [`events`](Explore::events) or `step`
+	/// is not deterministic.
 	pub fn check(self) -> Result<Stats, Error<M>> {
-		match self.search(true, |_, _| false) {
-			Search::Done(stats, _) => Ok(stats),
-			Search::Broken(violation) => Err(Error::Violation(violation)),
-			Search::Exceeded(exceeded) => Err(Error::Exceeded(exceeded)),
-			Search::Found(_) => unreachable!("nothing to find"),
+		if self.exact {
+			check::<M, Exact>(&self.init, self.bounds)
+		} else {
+			check::<M, Wide>(&self.init, self.bounds)
 		}
 	}
 
@@ -365,36 +378,144 @@ impl<M: Explore> Checker<M> {
 	///
 	/// # Panics
 	///
-	/// If [`step`](Machine::step) changes a machine it refuses an event in.
+	/// If [`step`](Machine::step) changes a machine it refuses an event in, or if the replay
+	/// ends somewhere else because [`events`](Explore::events) or `step` is not deterministic.
 	pub fn find(self, goal: impl Fn(&M, bool) -> bool) -> Result<Option<Trace<M>>, Exceeded<M>> {
-		match self.search(false, goal) {
-			Search::Found(trace) => Ok(Some(trace)),
-			Search::Exceeded(exceeded) => Err(exceeded),
-			Search::Done(..) | Search::Broken(_) => Ok(None),
-		}
-	}
-
-	fn search(self, rules: bool, goal: impl Fn(&M, bool) -> bool) -> Search<M> {
-		if self.exact {
-			search(self.init, self.bounds, rules, goal, &mut Visited::<M, Exact>::default())
+		let mut nodes = Vec::new();
+		let found = if self.exact {
+			search(
+				&self.init,
+				self.bounds,
+				false,
+				goal,
+				&mut Visited::<M, Exact>::default(),
+				&mut nodes,
+			)
 		} else {
-			search(self.init, self.bounds, rules, goal, &mut Visited::<M, Wide>::default())
+			search(
+				&self.init,
+				self.bounds,
+				false,
+				goal,
+				&mut Visited::<M, Wide>::default(),
+				&mut nodes,
+			)
+		};
+		match found {
+			Search::Found(end) => Ok(Some(trace(&self.init, &nodes, end))),
+			Search::Exceeded(bound, stats, end) => Err(Exceeded {
+				bound,
+				stats,
+				trace: trace(&self.init, &nodes, end),
+			}),
+			Search::Done(_) => Ok(None),
+			Search::Broken(..) => unreachable!("rules are not checked"),
 		}
 	}
 }
 
-enum Search<M: Machine> {
-	/// Every reachable state visited, with each one's way in, indexed in visiting order.
-	Done(Stats, Vec<Node<M::Event>>),
-	Broken(Violation<M>),
-	Exceeded(Exceeded<M>),
-	Found(Trace<M>),
+fn check<M: Explore, K: Matching<M>>(init: &M, bounds: Bounds) -> Result<Stats, Error<M>> {
+	// The visited set is a temporary, so it and the frontier are freed before a replay
+	// allocates its own.
+	let first = search(
+		init,
+		bounds,
+		true,
+		|_, _| false,
+		&mut Visited::<M, K>::default(),
+		&mut (),
+	);
+	if let Search::Done(stats) = first {
+		return Ok(stats);
+	}
+	// The search is deterministic, so a second one ends at the same verdict and depth, and
+	// keeping each state's way in costs only the states up to there.
+	let (Search::Broken(_, stats, _) | Search::Exceeded(_, stats, _)) = &first else {
+		unreachable!("nothing to find");
+	};
+	let bounds = Bounds {
+		levels: Some(stats.depth),
+		..bounds
+	};
+	let mut nodes = Vec::new();
+	let replay = search(
+		init,
+		bounds,
+		true,
+		|_, _| false,
+		&mut Visited::<M, K>::default(),
+		&mut nodes,
+	);
+	assert!(
+		replay.same(&first),
+		"a second search reached a different verdict: `events` or `step` is not deterministic"
+	);
+	verdict(init, &nodes, replay)
 }
 
-/// Each visited state's way in: its parent's index and the event from there.
-struct Node<E> {
+/// How a search ended, at the state its trace ends at.
+enum Search<M: Machine> {
+	/// Every reachable state visited.
+	Done(Stats),
+	/// A rule broken, with what the search covered until then.
+	Broken(&'static str, Stats, End<M>),
+	Exceeded(Bound, Stats, End<M>),
+	Found(End<M>),
+}
+
+impl<M: Machine> Search<M> {
+	/// Whether a second search ended as this one did; the last event, which need not be
+	/// `Eq`, is not compared.
+	fn same(&self, other: &Self) -> bool {
+		match (self, other) {
+			(Self::Broken(rule, stats, end), Self::Broken(other_rule, other_stats, other_end)) => {
+				rule == other_rule && stats == other_stats && end.same(other_end)
+			}
+			(Self::Exceeded(bound, stats, end), Self::Exceeded(other_bound, other_stats, other_end)) => {
+				bound == other_bound && stats == other_stats && end.same(other_end)
+			}
+			_ => false,
+		}
+	}
+}
+
+/// Where a trace ends: visited state `index`, which is `state`, then a step by `last` if any.
+struct End<M: Machine> {
+	index: u32,
+	state: M,
+	last: Option<M::Event>,
+}
+
+impl<M: Machine> End<M> {
+	fn same(&self, other: &Self) -> bool {
+		self.index == other.index && self.state == other.state && self.last.is_some() == other.last.is_some()
+	}
+}
+
+/// A visited state's way in: its parent's index, and the position in the parent's
+/// [`events`](Explore::events) of the event from there, so it holds no event.
+#[derive(Clone, Copy)]
+struct Node {
 	parent: u32,
-	event: Option<E>,
+	event: u32,
+}
+
+/// What a search keeps of each visited state's way in.
+trait Tree {
+	/// The next state visited was reached from state `parent` by its `event`th event.
+	fn add(&mut self, parent: u32, event: u32);
+}
+
+/// Nothing, for a search that builds no trace unless it stops.
+impl Tree for () {
+	fn add(&mut self, _: u32, _: u32) {}
+}
+
+/// Each state's [`Node`], indexed in visiting order; the initial state is its own parent.
+impl Tree for Vec<Node> {
+	fn add(&mut self, parent: u32, event: u32) {
+		self.push(Node { parent, event });
+	}
 }
 
 /// What a search keeps of the states it visits beyond each one's way in, telling them apart
@@ -439,15 +560,15 @@ impl<M: Machine, K: Matching<M>> Record<M, K> for Visited<M, K> {
 }
 
 /// Visit every state reachable from `init` until `goal` holds in one, checking the rules if
-/// `rules`.
+/// `rules`, and keeping each state's way in in `tree`.
 fn search<M: Explore, K: Matching<M>>(
-	init: M,
+	init: &M,
 	bounds: Bounds,
 	rules: bool,
 	goal: impl Fn(&M, bool) -> bool,
 	record: &mut impl Record<M, K>,
+	tree: &mut impl Tree,
 ) -> Search<M> {
-	let mut nodes: Vec<Node<M::Event>> = Vec::new();
 	let mut queue: VecDeque<(M, u32)> = VecDeque::new();
 	let mut stats = Stats {
 		distinct: 1,
@@ -455,40 +576,45 @@ fn search<M: Explore, K: Matching<M>>(
 		depth: 0,
 		queue: 1,
 	};
+	let root = || End {
+		index: 0,
+		state: init.clone(),
+		last: None,
+	};
 
 	// The initial state is past this bound, so none of its rules or goals are checked.
 	if bounds.states == Some(0) {
-		return Search::Exceeded(Exceeded {
-			bound: Bound::States(0),
-			stats: Stats { distinct: 0, ..stats },
-			trace: trace(&init, &[], 0, None),
-		});
+		return Search::Exceeded(Bound::States(0), Stats { distinct: 0, ..stats }, root());
 	}
 	if rules && let Err(rule) = init.invariant() {
-		return broken(&init, &[], 0, None, rule);
+		return Search::Broken(rule, stats, root());
 	}
-	record.visit(&init, K::probe(&init), 0);
-	nodes.push(Node { parent: 0, event: None });
+	record.visit(init, K::probe(init), 0);
+	tree.add(0, 0);
 	queue.push_back((init.clone(), 0));
 
 	let mut events = Vec::new();
 	let mut out = Vec::new();
-	// The index of the first node a level deeper than the one being expanded.
+	// The index of the first state a level deeper than the one being expanded.
 	let mut level_end = 1;
 	// A rule broken by a step out of this level, reported once the level's quiet states and
 	// goals, whose traces are a step shorter, are checked.
-	let mut deeper = None;
-	// The first bound passed, reported once every admitted state is checked without a verdict.
-	// Its stats keep the depth of the level that passed it: a step out of a deeper level
-	// breaking a rule is ignored, since a state left out may break one with a shorter trace.
-	let mut passed: Option<Exceeded<M>> = None;
+	let mut deeper: Option<(&'static str, End<M>)> = None;
+	// The first bound passed and the depth of the level that passed it, reported once every
+	// admitted state is checked without a verdict. A step out of a deeper level breaking a rule
+	// is ignored, since a state left out may break one with a shorter trace.
+	let mut passed: Option<(Bound, usize, End<M>)> = None;
 	while let Some((state, index)) = queue.pop_front() {
 		if index as usize >= level_end {
-			if let Some(broken) = deeper {
-				return broken;
+			if let Some((rule, end)) = deeper {
+				return Search::Broken(rule, stats, end);
+			}
+			if bounds.levels == Some(stats.depth) {
+				// A second search that would go deeper than the first went another way.
+				return Search::Done(stats);
 			}
 			stats.depth += 1;
-			level_end = nodes.len();
+			level_end = stats.distinct;
 		}
 		record.expand(&state);
 		events.clear();
@@ -498,7 +624,7 @@ fn search<M: Explore, K: Matching<M>>(
 		// refused event costs no clone; `stale` once a step changed it and it was not kept.
 		let mut spare: Option<M> = None;
 		let mut stale = false;
-		for event in events.drain(..) {
+		for (position, event) in events.drain(..).enumerate() {
 			if stale {
 				spare.as_mut().expect("a stale copy").clone_from(&state);
 				stale = false;
@@ -519,17 +645,22 @@ fn search<M: Explore, K: Matching<M>>(
 				continue;
 			}
 			if rules
-				&& passed.as_ref().is_none_or(|p| p.stats.depth == stats.depth)
+				&& passed.as_ref().is_none_or(|(_, depth, _)| *depth == stats.depth)
 				&& let Err(rule) = state.transition(&event, next, &out)
 			{
-				deeper = Some(broken(&init, &nodes, index, Some(event), rule));
+				let end = End {
+					index,
+					state: state.clone(),
+					last: Some(event),
+				};
+				deeper = Some((rule, end));
 				continue;
 			}
 			if passed.is_some() {
 				// Admitting nothing more, so whether `next` is new does not matter.
 				continue;
 			}
-			let Ok(child) = u32::try_from(nodes.len()) else {
+			let Ok(child) = u32::try_from(stats.distinct) else {
 				panic!("more than 2^32 states");
 			};
 			let probe = K::probe(next);
@@ -548,83 +679,124 @@ fn search<M: Explore, K: Matching<M>>(
 				continue;
 			}
 			if let Some(bound) = bound {
-				passed = Some(Exceeded {
-					bound,
-					stats,
-					trace: trace(&init, &nodes, index, Some(event)),
-				});
+				let end = End {
+					index,
+					state: state.clone(),
+					last: Some(event),
+				};
+				passed = Some((bound, stats.depth, end));
 				continue;
 			}
 			stale = false;
 			let next = spare.take().expect("stepped");
-			nodes.push(Node {
-				parent: index,
-				event: Some(event),
-			});
+			let Ok(position) = u32::try_from(position) else {
+				panic!("more than 2^32 events");
+			};
+			tree.add(index, position);
 			stats.distinct += 1;
 			if rules && let Err(rule) = next.invariant() {
-				deeper = Some(broken(&init, &nodes, child, None, rule));
+				let end = End {
+					index: child,
+					state: next,
+					last: None,
+				};
+				deeper = Some((rule, end));
 				continue;
 			}
 			// Recorded once the invariant holds, so a property's step predicate never sees a
 			// state that breaks it.
-			let event = nodes[child as usize].event.as_ref().expect("just pushed");
-			record.step(&state, event, &next, probe);
+			record.step(&state, &event, &next, probe);
 			queue.push_back((next, child));
 		}
 		stats.queue = stats.queue.max(queue.len());
+		let end = |state| End {
+			index,
+			state,
+			last: None,
+		};
 		if goal(&state, quiet) {
-			return Search::Found(trace(&init, &nodes, index, None));
+			return Search::Found(end(state));
 		}
 		if rules
 			&& quiet && let Err(rule) = state.quiet()
 		{
-			return broken(&init, &nodes, index, None, rule);
+			return Search::Broken(rule, stats, end(state));
 		}
 	}
-	if let Some(broken) = deeper {
-		return broken;
+	if let Some((rule, end)) = deeper {
+		return Search::Broken(rule, stats, end);
 	}
 	match passed {
-		Some(exceeded) => Search::Exceeded(Exceeded { stats, ..exceeded }),
-		None => Search::Done(stats, nodes),
+		Some((bound, _, end)) => Search::Exceeded(bound, stats, end),
+		None => Search::Done(stats),
 	}
 }
 
-fn broken<M: Explore>(
-	init: &M,
-	nodes: &[Node<M::Event>],
-	index: u32,
-	last: Option<M::Event>,
-	rule: &'static str,
-) -> Search<M> {
-	Search::Broken(Violation {
-		rule,
-		trace: trace(init, nodes, index, last),
-		cycle: None,
-	})
+/// A search's verdict, its trace replayed along `nodes`.
+fn verdict<M: Explore>(init: &M, nodes: &[Node], search: Search<M>) -> Result<Stats, Error<M>> {
+	match search {
+		Search::Done(stats) => Ok(stats),
+		Search::Broken(rule, _, end) => Err(Error::Violation(Violation {
+			rule,
+			trace: trace(init, nodes, end),
+			cycle: None,
+		})),
+		Search::Exceeded(bound, stats, end) => Err(Error::Exceeded(Exceeded {
+			bound,
+			stats,
+			trace: trace(init, nodes, end),
+		})),
+		Search::Found(_) => unreachable!("nothing to find"),
+	}
 }
 
-/// Replay the path to node `index` from `init`, then `last` if any.
-fn trace<M: Machine>(init: &M, nodes: &[Node<M::Event>], index: u32, last: Option<M::Event>) -> Trace<M> {
-	let mut events: Vec<M::Event> = last.into_iter().collect();
-	let mut at = index as usize;
-	while let Some(node) = nodes.get(at)
-		&& let Some(event) = &node.event
-	{
-		events.push(event.clone());
-		at = node.parent as usize;
+/// Replay the path to `end` from `init`.
+fn trace<M: Explore>(init: &M, nodes: &[Node], end: End<M>) -> Trace<M> {
+	let mut trace = path(init, nodes, end.index);
+	let reached = trace.steps.last().map_or(&trace.init, |step| &step.state);
+	assert!(
+		*reached == end.state,
+		"a replayed path reached a different state: `events` or `step` is not deterministic"
+	);
+	if let Some(event) = end.last {
+		let mut state = end.state;
+		let mut outputs = Vec::new();
+		state
+			.step(event.clone(), &mut outputs)
+			.expect("a recorded step replays");
+		trace.steps.push(Step { event, state, outputs });
 	}
-	events.reverse();
+	trace
+}
+
+/// Replay the path to state `index` from `init`, offering each state its events again to
+/// find the one at each node's position.
+fn path<M: Explore>(init: &M, nodes: &[Node], index: u32) -> Trace<M> {
+	let mut positions = Vec::new();
+	let mut at = index;
+	while at != 0 {
+		let node = nodes[at as usize];
+		positions.push(node.event);
+		at = node.parent;
+	}
 
 	let mut state = init.clone();
-	let steps = events
+	let mut events = Vec::new();
+	let steps = positions
 		.into_iter()
-		.map(|event| {
+		.rev()
+		.map(|position| {
+			events.clear();
+			state.events(&mut events);
+			assert!(
+				(position as usize) < events.len(),
+				"a replayed state offered fewer events: `events` is not deterministic"
+			);
+			let event = events.swap_remove(position as usize);
 			let mut outputs = Vec::new();
 			state
 				.step(event.clone(), &mut outputs)
-				.expect("a recorded step replays");
+				.expect("a recorded step replays: `events` or `step` is not deterministic");
 			Step {
 				event,
 				state: state.clone(),
@@ -640,6 +812,10 @@ fn trace<M: Machine>(init: &M, nodes: &[Node<M::Event>], index: u32, last: Optio
 
 #[cfg(test)]
 mod tests {
+	use std::cell::Cell;
+	use std::collections::HashMap;
+	use std::rc::Rc;
+
 	use super::*;
 
 	/// A walk along a fixed directed graph, each event the node it moves to, whose rules
@@ -1044,5 +1220,265 @@ mod tests {
 				.unwrap()
 				.is_none()
 		);
+	}
+
+	/// A walk along a random graph whose events are its edges, whose rules break at chosen
+	/// nodes, and whose `Hash` may merge nodes, so fingerprint and exact matching differ.
+	#[derive(Clone)]
+	struct Net {
+		at: u8,
+		spec: Rc<Spec>,
+	}
+
+	struct Spec {
+		edges: Vec<(u8, u8)>,
+		broken: Vec<(Rule, u8)>,
+		/// Nodes `Hash` reads as one, the rest by themselves.
+		merged: u8,
+	}
+
+	impl fmt::Debug for Net {
+		fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+			write!(f, "{}", self.at)
+		}
+	}
+
+	impl PartialEq for Net {
+		fn eq(&self, other: &Self) -> bool {
+			self.at == other.at
+		}
+	}
+
+	impl Eq for Net {}
+
+	impl Hash for Net {
+		fn hash<H: std::hash::Hasher>(&self, hasher: &mut H) {
+			self.at.min(self.spec.merged).hash(hasher);
+		}
+	}
+
+	impl Net {
+		fn breaks(&self, rule: Rule) -> bool {
+			self.spec.broken.contains(&(rule, self.at))
+		}
+	}
+
+	impl Machine for Net {
+		/// The edge's index.
+		type Event = usize;
+		type Output = u8;
+
+		fn step(&mut self, edge: usize, out: &mut Vec<u8>) -> Result<(), Disabled> {
+			let (from, to) = self.spec.edges[edge];
+			if from != self.at {
+				return Err(Disabled);
+			}
+			self.at = to;
+			out.push(to);
+			Ok(())
+		}
+
+		fn invariant(&self) -> Result<(), &'static str> {
+			if self.breaks(Rule::Invariant) {
+				Err("invariant")
+			} else {
+				Ok(())
+			}
+		}
+	}
+
+	impl Explore for Net {
+		fn events(&self, out: &mut Vec<usize>) {
+			out.extend(0..self.spec.edges.len());
+		}
+
+		fn transition(&self, _: &usize, next: &Self, _: &[u8]) -> Result<(), &'static str> {
+			if next.breaks(Rule::Transition) {
+				Err("transition")
+			} else {
+				Ok(())
+			}
+		}
+
+		fn quiet(&self) -> Result<(), &'static str> {
+			if self.breaks(Rule::Quiet) {
+				Err("Deadlock")
+			} else {
+				Ok(())
+			}
+		}
+	}
+
+	/// A verdict with every trace step's event, state, and outputs.
+	fn outcome(result: Result<Stats, Error<Net>>) -> String {
+		let steps = |trace: &Trace<Net>| -> Vec<(usize, u8, Vec<u8>)> {
+			assert_eq!(trace.init.at, 0);
+			trace
+				.steps
+				.iter()
+				.map(|step| (step.event, step.state.at, step.outputs.clone()))
+				.collect()
+		};
+		match result {
+			Ok(stats) => format!("pass {stats:?}"),
+			Err(Error::Violation(violation)) => format!("{} {:?}", violation.rule, steps(&violation.trace)),
+			Err(Error::Exceeded(exceeded)) => {
+				format!("{:?} {:?} {:?}", exceeded.bound, exceeded.stats, steps(&exceeded.trace))
+			}
+		}
+	}
+
+	/// What a search keeping each state's way in from the start reports.
+	fn direct<K: Matching<Net>>(init: &Net, bounds: Bounds) -> String {
+		let mut nodes = Vec::new();
+		let done = search(
+			init,
+			bounds,
+			true,
+			|_, _| false,
+			&mut Visited::<Net, K>::default(),
+			&mut nodes,
+		);
+		outcome(verdict(init, &nodes, done))
+	}
+
+	/// Random graphs, rules, and bounds: `check`, which keeps no way into any state until it
+	/// stops, reports exactly what a search keeping them from the start does.
+	#[test]
+	fn check_replays_what_a_search_keeping_parents_reports() {
+		let mut seed = 0x2545_f491_4f6c_dd1du64;
+		let mut next = move |bound: u64| {
+			seed ^= seed << 13;
+			seed ^= seed >> 7;
+			seed ^= seed << 17;
+			seed % bound
+		};
+		let mut seen = HashMap::<String, usize>::new();
+		for _ in 0..5_000 {
+			let nodes = 1 + next(8);
+			let edges = (0..next(16)).map(|_| (next(nodes) as u8, next(nodes) as u8)).collect();
+			let rules = [Rule::Invariant, Rule::Transition, Rule::Quiet];
+			let broken = (0..next(4))
+				.map(|_| (rules[next(3) as usize], next(nodes) as u8))
+				.collect();
+			let merged = if next(2) == 0 { u8::MAX } else { next(nodes) as u8 };
+			let spec = Spec { edges, broken, merged };
+			let init = Net {
+				at: 0,
+				spec: Rc::new(spec),
+			};
+			let bounds = Bounds {
+				states: (next(3) == 0).then(|| next(nodes + 1) as usize),
+				depth: (next(3) == 0).then(|| next(4) as usize),
+				levels: None,
+			};
+			for exact in [false, true] {
+				let checker = Checker {
+					init: init.clone(),
+					exact,
+					bounds,
+				};
+				let got = outcome(checker.check());
+				let expected = if exact {
+					direct::<Exact>(&init, bounds)
+				} else {
+					direct::<Wide>(&init, bounds)
+				};
+				assert_eq!(got, expected, "{:?} {:?}", init.spec.edges, init.spec.broken);
+				let kind = match got.split_once(' ') {
+					Some(("invariant", "[]")) => "initial invariant",
+					Some((kind, _)) if kind.starts_with("States") => "States",
+					Some((kind, _)) if kind.starts_with("Depth") => "Depth",
+					Some((kind, _)) => kind,
+					None => unreachable!(),
+				};
+				*seen.entry(kind.to_string()).or_default() += 1;
+			}
+		}
+		// Every verdict is well represented.
+		for kind in [
+			"pass",
+			"initial invariant",
+			"invariant",
+			"transition",
+			"Deadlock",
+			"States",
+			"Depth",
+		] {
+			assert!(seen.get(kind).is_some_and(|&n| n >= 200), "{kind}: {seen:?}");
+		}
+	}
+
+	/// A choice between 1 and 2, listed in the opposite order on each call, so a second
+	/// search or a replay goes another way. 2 breaks the invariant.
+	#[derive(Clone, Debug)]
+	struct Fickle {
+		at: u8,
+		calls: Rc<Cell<usize>>,
+	}
+
+	impl PartialEq for Fickle {
+		fn eq(&self, other: &Self) -> bool {
+			self.at == other.at
+		}
+	}
+
+	impl Eq for Fickle {}
+
+	impl Hash for Fickle {
+		fn hash<H: std::hash::Hasher>(&self, hasher: &mut H) {
+			self.at.hash(hasher);
+		}
+	}
+
+	impl Machine for Fickle {
+		type Event = u8;
+		type Output = ();
+
+		fn step(&mut self, to: u8, _: &mut Vec<()>) -> Result<(), Disabled> {
+			if self.at != 0 {
+				return Err(Disabled);
+			}
+			self.at = to;
+			Ok(())
+		}
+
+		fn invariant(&self) -> Result<(), &'static str> {
+			if self.at == 2 { Err("NoTwo") } else { Ok(()) }
+		}
+	}
+
+	impl Explore for Fickle {
+		fn events(&self, out: &mut Vec<u8>) {
+			self.calls.set(self.calls.get() + 1);
+			if self.calls.get() % 2 == 1 {
+				out.extend([1, 2]);
+			} else {
+				out.extend([2, 1]);
+			}
+		}
+
+		fn quiet(&self) -> Result<(), &'static str> {
+			Ok(())
+		}
+	}
+
+	fn fickle() -> Fickle {
+		Fickle {
+			at: 0,
+			calls: Rc::default(),
+		}
+	}
+
+	#[test]
+	#[should_panic(expected = "a second search reached a different verdict")]
+	fn check_panics_where_events_are_not_deterministic() {
+		let _ = checker(fickle()).check();
+	}
+
+	#[test]
+	#[should_panic(expected = "a replayed path reached a different state")]
+	fn find_panics_where_events_are_not_deterministic() {
+		let _ = checker(fickle()).find(|f, _| f.at == 2);
 	}
 }
