@@ -7,7 +7,8 @@
 //! reachable from it. [`Checker::check`] checks the machine's
 //! [invariant](Machine::invariant), its [step rule](Explore::transition), and its
 //! [quiet-state rule](Explore::quiet) on each, and returns the shortest trace to the first
-//! rule broken. [`Checker::find`] returns the shortest trace to a state a goal holds in
+//! rule broken. As in TLC, a state where no event is enabled is a deadlock unless the machine
+//! says what such a state may look like. [`Checker::find`] returns the shortest trace to a state a goal holds in
 //! instead, a witness that the search reaches the behavior a rule is about.
 //! [`Checker::live`] checks the rules too, then temporal
 //! [properties](Property) of whole behaviors, such as "every behavior eventually settles", under
@@ -17,7 +18,9 @@
 //! The checker needs only `Clone + Eq + Hash` state, so the machine production runs, with
 //! `Vec`, `BTreeMap`, and `u64` fields, checks as it is. The environment bounds the
 //! search: offer events that keep the reachable states finite, such as a cap on
-//! arrivals, or the search never ends.
+//! arrivals, or the search never ends. [`max_states`](Checker::max_states) and
+//! [`max_depth`](Checker::max_depth) stop a search that outgrows what it was meant to cover
+//! with a trace into the excess, rather than letting it exhaust memory.
 //!
 //! Like TLC, it keeps a fingerprint of every visited state rather than the state itself,
 //! here 128 bits, so a state costs a fingerprint and the event that reached it once
@@ -28,7 +31,8 @@
 //! is about `n² / 2¹²⁹`, about 10⁻²³ at 100 M states, where TLC's 64 bits give about 1 in
 //! 3,700. Fingerprints use fixed-key SipHash, so a run is reproducible.
 //!
-//! The estimate assumes `Hash` feeds the fingerprint every field that steps or rules read.
+//! **`Hash` must feed the fingerprint every field that steps or rules read**, as the
+//! estimate assumes.
 //! States that differ only in a field it skips feed it the same input and share a
 //! fingerprint however wide, so all but the first go unchecked. A machine whose `Hash` skips
 //! such a field, or a run that wants no collision risk at all, asks for
@@ -79,7 +83,9 @@
 //! let stats = kla::checker(Counter { n: 0, cap: 3 }).check().unwrap();
 //! assert_eq!(stats.distinct, 4);
 //!
-//! let violation = kla::checker(Counter { n: 0, cap: 5 }).check().unwrap_err();
+//! let Err(kla::Error::Violation(violation)) = kla::checker(Counter { n: 0, cap: 5 }).check() else {
+//!     panic!("expected a broken invariant");
+//! };
 //! assert_eq!(violation.rule, "AtMostThree");
 //! assert_eq!(violation.trace.steps.len(), 4);
 //! ```
@@ -89,7 +95,7 @@
 mod liveness;
 mod matching;
 
-pub use liveness::{Fair, Fairness, Property};
+pub use liveness::{Fair, Property};
 
 use std::collections::VecDeque;
 use std::fmt;
@@ -98,6 +104,10 @@ use std::hash::Hash;
 use matching::{Exact, Matching, States, Wide};
 
 /// A pure state machine: a value advanced one event at a time.
+///
+/// Its `Hash` must feed the hasher every field that `Eq` compares, so that unequal states
+/// hash unequal input; the checker takes states with equal fingerprints to be equal unless
+/// run [`exact`](Checker::exact).
 pub trait Machine: Clone + Eq + Hash {
 	/// What the environment tells the machine.
 	type Event: Clone + fmt::Debug;
@@ -105,7 +115,9 @@ pub trait Machine: Clone + Eq + Hash {
 	type Output: fmt::Debug;
 
 	/// Apply `event`, appending the machine's requests to `out`, or refuse it, leaving the
-	/// machine and `out` as they were, where it cannot happen.
+	/// machine and `out` as they were, where it cannot happen. The checker offers the next
+	/// event to the same refused copy rather than cloning the state again, and panics if a
+	/// refusal changed it.
 	fn step(&mut self, event: Self::Event, out: &mut Vec<Self::Output>) -> Result<(), Disabled>;
 
 	/// Check the rules every reachable state keeps, naming the first one broken.
@@ -120,7 +132,9 @@ pub struct Disabled;
 
 /// A machine composed with its environment, closed so the checker can enumerate its steps.
 pub trait Explore: Machine {
-	/// Push every event that may be enabled here; [`Machine::step`] refuses the rest.
+	/// Push every event that may be enabled here; [`Machine::step`] refuses the rest. A refusal
+	/// costs a step attempt and no clone in a release build, so offering a superset is cheap
+	/// where refusing is.
 	fn events(&self, out: &mut Vec<Self::Event>);
 
 	/// Check a rule about an enabled `event`, the state it reaches, and the outputs it emits.
@@ -129,8 +143,10 @@ pub trait Explore: Machine {
 	}
 
 	/// Check a rule about a state where no event is enabled, such as what it may leave undone.
+	/// By default every such state is a `"Deadlock"`, as in TLC; a machine meant to stop
+	/// overrides this to accept the states it may stop in.
 	fn quiet(&self) -> Result<(), &'static str> {
-		Ok(())
+		Err("Deadlock")
 	}
 }
 
@@ -226,10 +242,66 @@ impl<M: Machine + fmt::Debug> fmt::Debug for Violation<M> {
 	}
 }
 
+/// Why [`check`](Checker::check) or [`live`](Checker::live) gave no pass.
+#[non_exhaustive]
+pub enum Error<M: Machine> {
+	/// A rule or property is broken.
+	Violation(Violation<M>),
+	/// The search outgrew a bound before reaching a verdict.
+	Exceeded(Exceeded<M>),
+}
+
+impl<M: Machine + fmt::Debug> fmt::Debug for Error<M> {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		match self {
+			Self::Violation(violation) => violation.fmt(f),
+			Self::Exceeded(exceeded) => exceeded.fmt(f),
+		}
+	}
+}
+
+/// A search bound, as set on the [`Checker`].
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Bound {
+	/// [`max_states`](Checker::max_states): this many distinct states.
+	States(usize),
+	/// [`max_depth`](Checker::max_depth): this many steps from the initial state.
+	Depth(usize),
+}
+
+/// A search that reached past a bound, without a verdict: it admitted no state past it, but
+/// checked every state it admitted.
+#[non_exhaustive]
+pub struct Exceeded<M: Machine> {
+	/// The bound passed.
+	pub bound: Bound,
+	/// What the search covered, the states past the bound excluded.
+	pub stats: Stats,
+	/// A shortest path to the first state past the bound, which shows what keeps the search
+	/// growing.
+	pub trace: Trace<M>,
+}
+
+impl<M: Machine + fmt::Debug> fmt::Debug for Exceeded<M> {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		write!(
+			f,
+			"{:?} exceeded after {} distinct states, reaching:\n{}",
+			self.bound, self.stats.distinct, self.trace
+		)
+	}
+}
+
 /// A search from `init`, matching visited states by a 128-bit fingerprint until told
-/// [`exact`](Checker::exact).
+/// [`exact`](Checker::exact), and unbounded until told [`max_states`](Checker::max_states) or
+/// [`max_depth`](Checker::max_depth).
 pub fn checker<M: Machine>(init: M) -> Checker<M> {
-	Checker { init, exact: false }
+	Checker {
+		init,
+		exact: false,
+		bounds: Bounds::default(),
+	}
 }
 
 /// A search from an initial state, configured and then run by
@@ -238,6 +310,14 @@ pub fn checker<M: Machine>(init: M) -> Checker<M> {
 pub struct Checker<M> {
 	pub(crate) init: M,
 	pub(crate) exact: bool,
+	pub(crate) bounds: Bounds,
+}
+
+/// The bounds a search stops at.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Bounds {
+	states: Option<usize>,
+	depth: Option<usize>,
 }
 
 impl<M: Machine> Checker<M> {
@@ -247,33 +327,58 @@ impl<M: Machine> Checker<M> {
 	pub fn exact(self) -> Self {
 		Self { exact: true, ..self }
 	}
+
+	/// Admit at most `n` distinct states, ending with [`Error::Exceeded`] once a step reaches
+	/// past them and every admitted state is checked.
+	pub fn max_states(mut self, n: usize) -> Self {
+		self.bounds.states = Some(n);
+		self
+	}
+
+	/// Admit no state more than `d` steps from the initial one, ending with [`Error::Exceeded`]
+	/// once a step reaches past them and every admitted state is checked.
+	pub fn max_depth(mut self, d: usize) -> Self {
+		self.bounds.depth = Some(d);
+		self
+	}
 }
 
 impl<M: Explore> Checker<M> {
 	/// Visit every reachable state, checking every rule, and stop at the first broken one.
-	pub fn check(self) -> Result<Stats, Violation<M>> {
+	///
+	/// # Panics
+	///
+	/// If [`step`](Machine::step) changes a machine it refuses an event in.
+	pub fn check(self) -> Result<Stats, Error<M>> {
 		match self.search(true, |_, _| false) {
 			Search::Done(stats, _) => Ok(stats),
-			Search::Broken(violation) => Err(violation),
+			Search::Broken(violation) => Err(Error::Violation(violation)),
+			Search::Exceeded(exceeded) => Err(Error::Exceeded(exceeded)),
 			Search::Found(_) => unreachable!("nothing to find"),
 		}
 	}
 
 	/// A shortest path to a state `goal` holds in, told whether no event is enabled there;
-	/// `None` once every reachable state is visited without one. A witness: TLC's
-	/// expected-to-fail invariant. Rules broken on the way are ignored.
-	pub fn find(self, goal: impl Fn(&M, bool) -> bool) -> Option<Trace<M>> {
+	/// `None` once every reachable state is visited without one, or [`Exceeded`] once a set
+	/// bound stops the search first. A witness: TLC's expected-to-fail invariant. Rules broken
+	/// on the way are ignored.
+	///
+	/// # Panics
+	///
+	/// If [`step`](Machine::step) changes a machine it refuses an event in.
+	pub fn find(self, goal: impl Fn(&M, bool) -> bool) -> Result<Option<Trace<M>>, Exceeded<M>> {
 		match self.search(false, goal) {
-			Search::Found(trace) => Some(trace),
-			Search::Done(..) | Search::Broken(_) => None,
+			Search::Found(trace) => Ok(Some(trace)),
+			Search::Exceeded(exceeded) => Err(exceeded),
+			Search::Done(..) | Search::Broken(_) => Ok(None),
 		}
 	}
 
 	fn search(self, rules: bool, goal: impl Fn(&M, bool) -> bool) -> Search<M> {
 		if self.exact {
-			search(self.init, rules, goal, &mut Visited::<M, Exact>::default())
+			search(self.init, self.bounds, rules, goal, &mut Visited::<M, Exact>::default())
 		} else {
-			search(self.init, rules, goal, &mut Visited::<M, Wide>::default())
+			search(self.init, self.bounds, rules, goal, &mut Visited::<M, Wide>::default())
 		}
 	}
 }
@@ -282,6 +387,7 @@ enum Search<M: Machine> {
 	/// Every reachable state visited, with each one's way in, indexed in visiting order.
 	Done(Stats, Vec<Node<M::Event>>),
 	Broken(Violation<M>),
+	Exceeded(Exceeded<M>),
 	Found(Trace<M>),
 }
 
@@ -297,6 +403,9 @@ trait Record<M: Machine, K: Matching<M>> {
 	/// Mark `state`, whose probe is `probe`, visited as state `index`, returning whether it is
 	/// new.
 	fn visit(&mut self, state: &M, probe: K::Probe, index: u32) -> bool;
+
+	/// Whether `state`, whose probe is `probe`, was visited, marking nothing.
+	fn seen(&self, state: &M, probe: K::Probe) -> bool;
 
 	/// The next state in index order is about to be expanded.
 	fn expand(&mut self, state: &M);
@@ -320,6 +429,10 @@ impl<M: Machine, K: Matching<M>> Record<M, K> for Visited<M, K> {
 		self.0.insert(state, probe, ())
 	}
 
+	fn seen(&self, state: &M, probe: K::Probe) -> bool {
+		self.0.get(state, probe).is_some()
+	}
+
 	fn expand(&mut self, _: &M) {}
 
 	fn step(&mut self, _: &M, _: &M::Event, _: &M, _: K::Probe) {}
@@ -329,6 +442,7 @@ impl<M: Machine, K: Matching<M>> Record<M, K> for Visited<M, K> {
 /// `rules`.
 fn search<M: Explore, K: Matching<M>>(
 	init: M,
+	bounds: Bounds,
 	rules: bool,
 	goal: impl Fn(&M, bool) -> bool,
 	record: &mut impl Record<M, K>,
@@ -342,6 +456,14 @@ fn search<M: Explore, K: Matching<M>>(
 		queue: 1,
 	};
 
+	// The initial state is past this bound, so none of its rules or goals are checked.
+	if bounds.states == Some(0) {
+		return Search::Exceeded(Exceeded {
+			bound: Bound::States(0),
+			stats: Stats { distinct: 0, ..stats },
+			trace: trace(&init, &[], 0, None),
+		});
+	}
 	if rules && let Err(rule) = init.invariant() {
 		return broken(&init, &[], 0, None, rule);
 	}
@@ -353,9 +475,13 @@ fn search<M: Explore, K: Matching<M>>(
 	let mut out = Vec::new();
 	// The index of the first node a level deeper than the one being expanded.
 	let mut level_end = 1;
-	// A rule broken by a step out of this level, reported once the level's quiet states,
-	// whose traces are a step shorter, are checked.
+	// A rule broken by a step out of this level, reported once the level's quiet states and
+	// goals, whose traces are a step shorter, are checked.
 	let mut deeper = None;
+	// The first bound passed, reported once every admitted state is checked without a verdict.
+	// Its stats keep the depth of the level that passed it: a step out of a deeper level
+	// breaking a rule is ignored, since a state left out may break one with a shorter trace.
+	let mut passed: Option<Exceeded<M>> = None;
 	while let Some((state, index)) = queue.pop_front() {
 		if index as usize >= level_end {
 			if let Some(broken) = deeper {
@@ -368,29 +494,69 @@ fn search<M: Explore, K: Matching<M>>(
 		events.clear();
 		state.events(&mut events);
 		let mut quiet = true;
+		// A copy of `state` to step, kept across refusals, which leave it unchanged, so a
+		// refused event costs no clone; `stale` once a step changed it and it was not kept.
+		let mut spare: Option<M> = None;
+		let mut stale = false;
 		for event in events.drain(..) {
-			let mut next = state.clone();
+			if stale {
+				spare.as_mut().expect("a stale copy").clone_from(&state);
+				stale = false;
+			}
+			let next = spare.get_or_insert_with(|| state.clone());
 			out.clear();
 			if next.step(event.clone(), &mut out).is_err() {
+				assert!(
+					*next == state && out.is_empty(),
+					"`step` refused {event:?} but changed the machine or its outputs"
+				);
 				continue;
 			}
 			quiet = false;
 			stats.generated += 1;
+			stale = true;
 			if deeper.is_some() {
 				continue;
 			}
-			if rules && let Err(rule) = state.transition(&event, &next, &out) {
+			if rules
+				&& passed.as_ref().is_none_or(|p| p.stats.depth == stats.depth)
+				&& let Err(rule) = state.transition(&event, next, &out)
+			{
 				deeper = Some(broken(&init, &nodes, index, Some(event), rule));
+				continue;
+			}
+			if passed.is_some() {
+				// Admitting nothing more, so whether `next` is new does not matter.
 				continue;
 			}
 			let Ok(child) = u32::try_from(nodes.len()) else {
 				panic!("more than 2^32 states");
 			};
-			let probe = K::probe(&next);
-			if !record.visit(&next, probe, child) {
-				record.step(&state, &event, &next, probe);
+			let probe = K::probe(next);
+			let bound = match bounds {
+				Bounds { states: Some(n), .. } if stats.distinct >= n => Some(Bound::States(n)),
+				Bounds { depth: Some(d), .. } if stats.depth >= d => Some(Bound::Depth(d)),
+				_ => None,
+			};
+			// At a bound, only look `next` up, so a state past it never grows the table.
+			let new = match bound {
+				Some(_) => !record.seen(next, probe),
+				None => record.visit(next, probe, child),
+			};
+			if !new {
+				record.step(&state, &event, next, probe);
 				continue;
 			}
+			if let Some(bound) = bound {
+				passed = Some(Exceeded {
+					bound,
+					stats,
+					trace: trace(&init, &nodes, index, Some(event)),
+				});
+				continue;
+			}
+			stale = false;
+			let next = spare.take().expect("stepped");
 			nodes.push(Node {
 				parent: index,
 				event: Some(event),
@@ -416,7 +582,13 @@ fn search<M: Explore, K: Matching<M>>(
 			return broken(&init, &nodes, index, None, rule);
 		}
 	}
-	deeper.unwrap_or(Search::Done(stats, nodes))
+	if let Some(broken) = deeper {
+		return broken;
+	}
+	match passed {
+		Some(exceeded) => Search::Exceeded(Exceeded { stats, ..exceeded }),
+		None => Search::Done(stats, nodes),
+	}
 }
 
 fn broken<M: Explore>(
@@ -581,24 +753,37 @@ mod tests {
 				_ => {}
 			}
 		}
+
+		fn quiet(&self) -> Result<(), &'static str> {
+			Ok(())
+		}
+	}
+
+	/// The violation `result` must be.
+	pub(crate) fn violation<M: Machine>(result: Result<Stats, Error<M>>) -> Violation<M> {
+		match result {
+			Err(Error::Violation(violation)) => violation,
+			Err(Error::Exceeded(_)) => panic!("exceeded a bound instead of breaking a rule"),
+			Ok(_) => panic!("passed instead of breaking a rule"),
+		}
 	}
 
 	#[test]
 	fn exact_matching_tells_states_with_equal_hash_input_apart() {
 		let exit = Colliding { at: 0, exit: true };
 		let back = Colliding { at: 0, exit: false };
-		let violation = checker(exit.clone()).exact().check().unwrap_err();
+		let violation = violation(checker(exit.clone()).exact().check());
 		assert_eq!(violation.rule, "NoThree");
 		assert_eq!(
 			violation.trace.steps.iter().map(|step| step.event).collect::<Vec<_>>(),
 			[2, 3]
 		);
-		assert!(checker(back.clone()).exact().find(|c, _| c.at == 2).is_some());
+		assert!(checker(back.clone()).exact().find(|c, _| c.at == 2).unwrap().is_some());
 
 		// A fingerprint, however wide, merges 2 into 1, never expanding it.
 		let stats = checker(exit).check().unwrap();
 		assert_eq!((stats.distinct, stats.generated), (2, 2));
-		assert!(checker(back).find(|c, _| c.at == 2).is_none());
+		assert!(checker(back).find(|c, _| c.at == 2).unwrap().is_none());
 	}
 
 	fn path(trace: &Trace<Graph>) -> Vec<u8> {
@@ -661,12 +846,13 @@ mod tests {
 	#[test]
 	fn checks_outputs_into_a_visited_state() {
 		// Request opens the subscription first. Retry reaches the same state with a different wake.
-		let violation = checker(Subscription {
-			open: false,
-			check: Check::Wake,
-		})
-		.check()
-		.unwrap_err();
+		let violation = violation(
+			checker(Subscription {
+				open: false,
+				check: Check::Wake,
+			})
+			.check(),
+		);
 		assert_eq!(violation.rule, "wrong subscription");
 		let [step] = violation.trace.steps.as_slice() else {
 			panic!("expected a one-step trace: {violation:?}");
@@ -679,12 +865,13 @@ mod tests {
 
 	#[test]
 	fn checks_the_triggering_event() {
-		let violation = checker(Subscription {
-			open: false,
-			check: Check::Retry,
-		})
-		.check()
-		.unwrap_err();
+		let violation = violation(
+			checker(Subscription {
+				open: false,
+				check: Check::Retry,
+			})
+			.check(),
+		);
 		assert_eq!(violation.rule, "unexpected retry");
 		assert_eq!(violation.trace.steps[0].event, Open::Retry);
 	}
@@ -707,7 +894,7 @@ mod tests {
 	#[test]
 	fn reports_a_shortest_trace() {
 		for broken in [&[(Rule::Invariant, 4)], &[(Rule::Transition, 4)]] {
-			let violation = checker(Graph::new(DIAMOND, broken)).check().unwrap_err();
+			let violation = violation(checker(Graph::new(DIAMOND, broken)).check());
 			// Breadth first, so the first of the two shortest paths, in event order.
 			assert_eq!(path(&violation.trace), [1, 3, 4], "{violation:?}");
 		}
@@ -715,9 +902,7 @@ mod tests {
 
 	#[test]
 	fn breaks_an_initial_invariant_with_no_steps() {
-		let violation = checker(Graph::new(DIAMOND, &[(Rule::Invariant, 0)]))
-			.check()
-			.unwrap_err();
+		let violation = violation(checker(Graph::new(DIAMOND, &[(Rule::Invariant, 0)])).check());
 		assert_eq!(violation.rule, "invariant");
 		assert!(violation.trace.steps.is_empty());
 	}
@@ -725,7 +910,7 @@ mod tests {
 	#[test]
 	fn checks_quiet_only_where_no_event_is_enabled() {
 		checker(Graph::new(DIAMOND, &[(Rule::Quiet, 3)])).check().unwrap();
-		let violation = checker(Graph::new(DIAMOND, &[(Rule::Quiet, 4)])).check().unwrap_err();
+		let violation = violation(checker(Graph::new(DIAMOND, &[(Rule::Quiet, 4)])).check());
 		assert_eq!(violation.rule, "quiet");
 		assert_eq!(path(&violation.trace), [1, 3, 4]);
 	}
@@ -738,16 +923,104 @@ mod tests {
 			&[(Rule::Invariant, 3), (Rule::Quiet, 2)],
 			&[(Rule::Transition, 3), (Rule::Quiet, 2)],
 		] {
-			let violation = checker(Graph::new(FORK, broken)).check().unwrap_err();
+			let violation = violation(checker(Graph::new(FORK, broken)).check());
 			assert_eq!(violation.rule, "quiet", "{violation:?}");
 			assert_eq!(path(&violation.trace), [2]);
 		}
 	}
 
+	/// A countdown that stops at zero, with no quiet rule of its own.
+	#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+	struct Countdown {
+		n: u8,
+		/// Whether a refused tick still counts down, breaking `step`'s contract.
+		leaky: bool,
+	}
+
+	impl Machine for Countdown {
+		type Event = ();
+		type Output = ();
+
+		fn step(&mut self, (): (), _: &mut Vec<()>) -> Result<(), Disabled> {
+			if self.n == 0 {
+				return Err(Disabled);
+			}
+			self.n -= 1;
+			if self.leaky && self.n == 0 {
+				return Err(Disabled);
+			}
+			Ok(())
+		}
+	}
+
+	impl Explore for Countdown {
+		fn events(&self, out: &mut Vec<()>) {
+			out.push(());
+		}
+	}
+
+	#[test]
+	fn reports_a_deadlock_by_default() {
+		let violation = violation(checker(Countdown { n: 3, leaky: false }).check());
+		assert_eq!(violation.rule, "Deadlock");
+		assert_eq!(violation.trace.steps.len(), 3);
+	}
+
+	#[test]
+	#[should_panic(expected = "`step` refused () but changed the machine")]
+	fn panics_where_a_refusal_changes_the_machine() {
+		let _ = checker(Countdown { n: 2, leaky: true }).check();
+	}
+
+	#[test]
+	fn stops_at_the_first_state_past_a_bound() {
+		let diamond = || checker(Graph::new(DIAMOND, &[]));
+		diamond().max_states(5).max_depth(3).check().unwrap();
+		for (checker, bound, distinct) in [
+			(diamond().max_states(4), Bound::States(4), 4),
+			(diamond().max_depth(2), Bound::Depth(2), 4),
+		] {
+			let Err(Error::Exceeded(exceeded)) = checker.check() else {
+				panic!("expected {bound:?} exceeded");
+			};
+			assert_eq!(exceeded.bound, bound);
+			assert_eq!(exceeded.stats.distinct, distinct);
+			assert_eq!(path(&exceeded.trace), [1, 3, 4]);
+		}
+		let Err(Error::Exceeded(exceeded)) = diamond().max_states(0).check() else {
+			panic!("expected the initial state past the bound");
+		};
+		assert!(exceeded.trace.steps.is_empty());
+		// A search that stops short has not ruled the goal out.
+		let Err(exceeded) = diamond().max_depth(1).find(|g, _| g.at == 7) else {
+			panic!("expected the depth bound exceeded");
+		};
+		assert_eq!(exceeded.bound, Bound::Depth(1));
+		assert!(diamond().max_depth(2).find(|g, _| g.at == 3).unwrap().is_some());
+		// 3 is admitted as the fourth state before 4 reaches past the bound, so it is checked.
+		const SPLIT: &[(u8, u8)] = &[(0, 1), (0, 2), (1, 3), (2, 4)];
+		let split = || checker(Graph::new(SPLIT, &[(Rule::Quiet, 3)]));
+		assert!(split().max_states(4).find(|g, _| g.at == 3).unwrap().is_some());
+		assert_eq!(violation(split().max_states(4).check()).rule, "quiet");
+		// 2 is left out at depth 1, so a step out of 1 breaking a rule may not be a shortest
+		// violation: the search reports the bound instead.
+		const FORK: &[(u8, u8)] = &[(0, 1), (0, 2), (1, 3)];
+		let fork = checker(Graph::new(FORK, &[(Rule::Transition, 3)]));
+		let Err(Error::Exceeded(exceeded)) = fork.max_states(2).check() else {
+			panic!("expected the state bound exceeded");
+		};
+		assert_eq!(exceeded.bound, Bound::States(2));
+		// Past the bound, the initial state's own rules go unchecked too.
+		let broken_init = checker(Graph::new(DIAMOND, &[(Rule::Invariant, 0)]));
+		let Err(Error::Exceeded(_)) = broken_init.max_states(0).check() else {
+			panic!("expected the initial state past the bound");
+		};
+	}
+
 	#[test]
 	fn finds_a_witness_or_none() {
 		let end = |g: &Graph, quiet: bool| quiet && g.at == 4;
-		let trace = checker(Graph::new(DIAMOND, &[])).find(end).unwrap();
+		let trace = checker(Graph::new(DIAMOND, &[])).find(end).unwrap().unwrap();
 		assert_eq!(path(&trace), [1, 3, 4]);
 		assert_eq!(
 			trace
@@ -762,8 +1035,14 @@ mod tests {
 		assert!(
 			checker(Graph::new(DIAMOND, &[(Rule::Invariant, 3)]))
 				.find(end)
+				.unwrap()
 				.is_some()
 		);
-		assert!(checker(Graph::new(DIAMOND, &[])).find(|g, _| g.at == 7).is_none());
+		assert!(
+			checker(Graph::new(DIAMOND, &[]))
+				.find(|g, _| g.at == 7)
+				.unwrap()
+				.is_none()
+		);
 	}
 }

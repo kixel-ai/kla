@@ -1,17 +1,22 @@
+mod abp;
 mod send_credit;
 
 use std::time::Instant;
 
-use kla::{Explore, Fair, Fairness, Machine, Property};
+use kla::{Explore, Fair, Machine, Property};
 use moq_net::matching_spans::Spans;
 use send_credit::world::{Action, World, configs};
 
 impl<const S: usize, const G: usize> Fair for World<S, G> {
 	type Class = ();
 
-	fn fairness(&self, _: &Action) -> Option<Fairness<()>> {
+	fn fairness(&self, _: &Action) -> Option<()> {
 		// SendCredit.tla promises WF_vars(System), one class for the whole disjunction.
-		Some(Fairness::Weak(()))
+		Some(())
+	}
+
+	fn strong((): &()) -> bool {
+		false
 	}
 }
 
@@ -25,6 +30,10 @@ fn credit<const S: usize, const G: usize>(run: Run, world: World<S, G>) {
 		})
 	};
 	measure(run, world, Property::eventually("Quiet", quiet));
+}
+
+fn abp<const N: usize, const C: usize>(run: Run) {
+	measure(run, abp::Abp::<N, C>::new(), abp::progress());
 }
 
 fn spans(run: Run) {
@@ -85,6 +94,10 @@ fn peak_rss() -> usize {
 	counters.PeakWorkingSetSize
 }
 
+/// The alternating bit protocol's links, and each channel's capacity.
+const LINKS: usize = 2;
+const CAPACITY: usize = 4;
+
 fn main() {
 	let args: Vec<_> = std::env::args().skip(1).collect();
 	let [case, checker, matching] = args.as_slice() else {
@@ -103,6 +116,7 @@ fn main() {
 	let run = Run { live, exact };
 	match case.as_str() {
 		"spans" => spans(run),
+		"abp" => abp::<LINKS, CAPACITY>(run),
 		"credit-live" => credit(run, configs::live(None)),
 		"credit-streams" => credit(run, configs::streams(None)),
 		"credit-four" => credit::<_, 4>(run, World::new(configs::streams(None).session.shape, [None, None])),

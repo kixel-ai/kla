@@ -6,9 +6,15 @@ A `Machine` is a `Clone + Eq + Hash` value advanced one event at a time, which n
 sleeps, or reads a clock. `Explore` closes it with an environment that lists every event it may
 offer, and `kla::checker(init).check()` visits every reachable state. It checks the machine's
 invariant, a rule about each step's event, resulting state, and outputs, and a rule about each
-state where nothing is enabled. A broken rule comes back with a shortest trace to it. `find`
-returns a shortest trace to a state a goal holds in, a witness that the search reaches what a
-rule is about. Each trace step records its event, resulting state, and outputs in emission order.
+state where nothing is enabled, which by default reports every such state as a deadlock, as TLC
+does; a machine meant to stop overrides it. A broken rule comes back with a shortest trace to it.
+`find` returns a shortest trace to a state a goal holds in, a witness that the search reaches
+what a rule is about. Each trace step records its event, resulting state, and outputs in
+emission order. `.max_states(n)` and `.max_depth(d)` stop a search that outgrows what its model
+was meant to cover with a trace into the excess, rather than letting it exhaust memory.
+
+A machine's `Hash` must feed every field its `Eq` compares: the checker takes states with equal
+fingerprints to be equal unless told `.exact()`.
 
 It explores as TLC does: fingerprints of visited states, level by level, with traces replayed
 from the initial state. Its fingerprints are 128 bits, where TLC's 64 give about a 1 in 3,700
