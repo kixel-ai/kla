@@ -1,5 +1,6 @@
 //! How a search tells visited states apart: by a 128-bit fingerprint, or exactly by `Eq`.
 
+use std::borrow::Cow;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::marker::PhantomData;
 use std::sync::{Mutex, PoisonError};
@@ -7,6 +8,34 @@ use std::sync::{Mutex, PoisonError};
 use hashbrown::HashTable;
 use hashbrown::hash_table::Entry;
 use siphasher::sip128::{Hasher128, SipHasher13};
+
+use crate::Identity;
+
+/// What a safety search matches a state by: the state itself, or the key a
+/// [`canonical`](crate::Checker::canonical) closure maps it to.
+pub trait Canonical<M> {
+	/// What visited states are told apart by.
+	type Key: Clone + Eq + Hash;
+
+	/// The key `state` is matched by.
+	fn key<'a>(&self, state: &'a M) -> Cow<'a, Self::Key>;
+}
+
+impl<M: Clone + Eq + Hash> Canonical<M> for Identity {
+	type Key = M;
+
+	fn key<'a>(&self, state: &'a M) -> Cow<'a, M> {
+		Cow::Borrowed(state)
+	}
+}
+
+impl<M, K: Clone + Eq + Hash, F: Fn(&M) -> K> Canonical<M> for F {
+	type Key = K;
+
+	fn key<'a>(&self, state: &'a M) -> Cow<'a, K> {
+		Cow::Owned(self(state))
+	}
+}
 
 /// A way to tell visited states apart.
 pub(crate) trait Matching<M> {

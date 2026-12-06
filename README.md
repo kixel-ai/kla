@@ -18,6 +18,15 @@ thread, but for a passing search's `queue`, the largest level. Only they need a 
 runs on one thread. On a 10.97 M-state model of moq's send credit, 8 threads checked it 5.6
 times as fast as one.
 
+`.canonical(|state| key)` is a symmetry reduction: it matches visited states by the key each
+maps to, such as the state with its interchangeable peers sorted, so a search visits one state
+of each set sharing a key. It still steps the states themselves, so traces need no unrenaming
+and the same model checks with and without it. The keys must name a true symmetry, which the
+checker takes on trust: rules and goals answer the same across a key, and renaming a state
+renames its steps. It composes with `.exact()`, which then keeps keys, and with `.threads(n)`,
+and `live` after it does not compile. On a relay deduplicating three interchangeable
+subscribers, it visits 295 states of the 1,333 reachable.
+
 A machine's `Hash` must feed every field its `Eq` compares: the checker takes states with equal
 fingerprints to be equal unless told `.exact()`.
 
@@ -61,5 +70,5 @@ liveness spec needs (`WarmSettle` and `ReceiveCredit` are fair only to the syste
 steps).
 
 So kla builds liveness itself rather than adopting stateright. Nothing of stateright's
-liveness carries over. Its symmetry reduction would fit kla's search, as TLC's
-does for moq's `SubscribeDedup.tla`, if that model's port needs it.
+liveness carries over. Its symmetry reduction, like TLC's for moq's `SubscribeDedup.tla`,
+is what kla's `.canonical` does, for safety searches only.

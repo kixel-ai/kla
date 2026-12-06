@@ -10,7 +10,7 @@ use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread;
 
-use crate::matching::{Matching, Seen};
+use crate::matching::{Canonical, Matching, Seen};
 use crate::{Bounds, Explore, Stats};
 
 /// How a pass ended.
@@ -34,26 +34,30 @@ pub(crate) struct Stop {
 pub(crate) type Panic = Box<dyn Any + Send>;
 
 /// Visit every state reachable from `init` level by level on up to `threads` threads, a level
-/// getting a thread for each `spread` states, checking the rules if `rules`, until `goal` holds
-/// in one.
-pub(crate) fn pass<M, K>(
+/// getting a thread for each `spread` states, checking the rules if `rules`, matching states
+/// by their `canonical` keys, until `goal` holds in one.
+pub(crate) fn pass<M, C, K>(
 	init: &M,
 	bounds: Bounds,
 	rules: bool,
 	goal: &(impl Fn(&M, bool) -> bool + Sync),
+	canonical: &C,
 	threads: NonZeroUsize,
 	spread: usize,
 ) -> Pass
 where
 	M: Explore + Send + Sync,
-	K: Matching<M>,
+	C: Canonical<M> + Sync,
+	K: Matching<C::Key>,
 	K::Key: Send,
 {
 	if bounds.states == Some(0) || rules && init.invariant().is_err() {
 		return Pass::Stopped(Stop { level: 0, panic: None });
 	}
-	let seen = Seen::<M, K>::default();
-	seen.insert(init, K::probe(init));
+	let seen = Seen::<C::Key, K>::default();
+	let key = canonical.key(init);
+	seen.insert(&key, K::probe(&key));
+	drop(key);
 	let shared = Shared {
 		seen: &seen,
 		admitted: AtomicUsize::new(1),
@@ -61,6 +65,7 @@ where
 		bounds,
 		rules,
 		goal,
+		canonical,
 	};
 	let mut level = Level::new(vec![vec![init.clone()]]);
 	let mut stats = Stats {
@@ -99,8 +104,8 @@ where
 }
 
 /// What every thread of a pass shares.
-struct Shared<'a, M, K: Matching<M>, G> {
-	seen: &'a Seen<M, K>,
+struct Shared<'a, M, C: Canonical<M>, K: Matching<C::Key>, G> {
+	seen: &'a Seen<C::Key, K>,
 	/// The states marked visited, counting any past the state bound.
 	admitted: AtomicUsize,
 	/// Whether the pass must stop, set by the thread that stops it.
@@ -108,6 +113,7 @@ struct Shared<'a, M, K: Matching<M>, G> {
 	bounds: Bounds,
 	rules: bool,
 	goal: &'a G,
+	canonical: &'a C,
 }
 
 /// One level's states, in the batches the threads that reached them produced.
@@ -153,10 +159,11 @@ struct Scratch<M: Explore> {
 	out: Vec<M::Output>,
 }
 
-impl<M, K, G> Shared<'_, M, K, G>
+impl<M, C, K, G> Shared<'_, M, C, K, G>
 where
 	M: Explore + Send + Sync,
-	K: Matching<M>,
+	C: Canonical<M> + Sync,
+	K: Matching<C::Key>,
 	K::Key: Send,
 	G: Fn(&M, bool) -> bool + Sync,
 {
@@ -255,16 +262,18 @@ where
 			if self.rules && state.transition(&event, next, &scratch.out).is_err() {
 				return false;
 			}
-			let probe = K::probe(next);
+			let key = self.canonical.key(next);
+			let probe = K::probe(&key);
 			if last {
-				if !self.seen.contains(next, probe) {
+				if !self.seen.contains(&key, probe) {
 					return false;
 				}
 				continue;
 			}
-			if !self.seen.insert(next, probe) {
+			if !self.seen.insert(&key, probe) {
 				continue;
 			}
+			drop(key);
 			let admitted = self.admitted.fetch_add(1, Ordering::Relaxed) + 1;
 			if self.bounds.states.is_some_and(|n| admitted > n) {
 				return false;

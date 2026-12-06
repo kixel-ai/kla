@@ -19,7 +19,7 @@ use std::hash::Hash;
 use std::num::NonZeroU32;
 
 use crate::matching::{Exact, Matching, States, Wide};
-use crate::{Bounds, Checker, Error, Explore, Node, Record, Stats, Step, Violation, path, search, verdict};
+use crate::{Bounds, Checker, Error, Explore, Identity, Node, Record, Stats, Step, Violation, path, search, verdict};
 
 /// A machine whose environment promises some of its events fairness.
 pub trait Fair: Explore {
@@ -195,7 +195,7 @@ impl<M: Fair> Checker<M> {
 fn live<M: Fair, K: Matching<M>>(init: M, bounds: Bounds, properties: &[Property<M>]) -> Result<Stats, Error<M>> {
 	let mut graph = Graph::<M, K>::new(properties);
 	let mut nodes = Vec::new();
-	let done = search(&init, bounds, true, |_, _| false, &mut graph, &mut nodes);
+	let done = search(&init, bounds, true, |_, _| false, &Identity, &mut graph, &mut nodes);
 	let stats = verdict(&init, &nodes, done)?;
 	graph.offsets.push(graph.edges.len());
 
@@ -248,7 +248,7 @@ struct Graph<'p, M: Fair, K: Matching<M>> {
 	steps: Vec<Vec<bool>>,
 }
 
-impl<M: Fair, K: Matching<M>> Record<M, K> for Graph<'_, M, K> {
+impl<M: Fair, K: Matching<M>> Record<M, M, K> for Graph<'_, M, K> {
 	fn visit(&mut self, state: &M, probe: K::Probe, index: u32) -> bool {
 		self.index.insert(state, probe, index)
 	}
