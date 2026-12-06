@@ -93,7 +93,7 @@
 //!     panic!("expected a broken invariant");
 //! };
 //! assert_eq!(violation.rule, "AtMostThree");
-//! assert_eq!(violation.trace.steps.len(), 4);
+//! assert_eq!(violation.trace.events.len(), 4);
 //! ```
 
 #![doc(test(attr(deny(warnings))))]
@@ -176,16 +176,95 @@ pub struct Stats {
 	pub queue: usize,
 }
 
-/// A path from the initial state.
+/// A path from the initial state: the events it takes, from which [`replay`](Trace::replay)
+/// recomputes each state one at a time, so a trace holds one state however long it is.
 #[non_exhaustive]
 pub struct Trace<M: Machine> {
 	/// Where the path starts.
 	pub init: M,
-	/// The steps in the order they occurred.
-	pub steps: Vec<Step<M>>,
+	/// The events in the order they occurred.
+	pub events: Vec<M::Event>,
 }
 
-/// One event, the state it reached, and the outputs it emitted.
+impl<M: Machine> Trace<M> {
+	/// A cursor stepping a copy of the initial state through the trace's events.
+	pub fn replay(&self) -> Replay<'_, M> {
+		Replay::new(&self.init, &self.events, &[])
+	}
+}
+
+/// A cursor replaying a path one step at a time, holding only the state it is at and the
+/// outputs of the step that reached it.
+pub struct Replay<'a, M: Machine> {
+	events: std::iter::Chain<std::slice::Iter<'a, M::Event>, std::slice::Iter<'a, M::Event>>,
+	state: M,
+	outputs: Vec<M::Output>,
+	taken: usize,
+}
+
+impl<'a, M: Machine> Replay<'a, M> {
+	fn new(init: &M, stem: &'a [M::Event], cycle: &'a [M::Event]) -> Self {
+		Self {
+			events: stem.iter().chain(cycle),
+			state: init.clone(),
+			outputs: Vec::new(),
+			taken: 0,
+		}
+	}
+
+	/// Take the next step, returning its event, or `None` at the end of the path.
+	///
+	/// # Panics
+	///
+	/// If the machine refuses the event, because [`step`](Machine::step) is not deterministic.
+	pub fn step(&mut self) -> Option<&'a M::Event> {
+		let event = self.events.next()?;
+		self.outputs.clear();
+		self.state
+			.step(event.clone(), &mut self.outputs)
+			.expect("a recorded step replays: `step` is not deterministic");
+		self.taken += 1;
+		Some(event)
+	}
+
+	/// The state reached, the initial state before the first step.
+	pub fn state(&self) -> &M {
+		&self.state
+	}
+
+	/// The outputs of the last step taken, in emission order; empty before the first.
+	pub fn outputs(&self) -> &[M::Output] {
+		&self.outputs
+	}
+
+	/// The steps taken so far.
+	pub fn taken(&self) -> usize {
+		self.taken
+	}
+
+	/// The state reached at the end of the path, taking the steps left.
+	pub fn finish(mut self) -> M {
+		while self.step().is_some() {}
+		self.state
+	}
+
+	/// The steps left, each with a clone of the state it reaches: memory grows with the path's
+	/// length times its states' size, where [`step`](Replay::step) holds one state.
+	pub fn steps(mut self) -> Vec<Step<M>> {
+		let mut steps = Vec::new();
+		while let Some(event) = self.step() {
+			steps.push(Step {
+				event: event.clone(),
+				state: self.state.clone(),
+				outputs: std::mem::take(&mut self.outputs),
+			});
+		}
+		steps
+	}
+}
+
+/// One event, the state it reached, and the outputs it emitted, as
+/// [`Replay::steps`] materializes them.
 #[non_exhaustive]
 pub struct Step<M: Machine> {
 	/// The event applied to the machine.
@@ -196,23 +275,40 @@ pub struct Step<M: Machine> {
 	pub outputs: Vec<M::Output>,
 }
 
-impl<M: Machine + fmt::Debug> Step<M> {
-	fn write(&self, f: &mut fmt::Formatter<'_>, index: usize) -> fmt::Result {
-		writeln!(f, "{index}: {:?}\n   {:?}", self.event, self.state)?;
-		if !self.outputs.is_empty() {
-			writeln!(f, "   outputs: {:?}", self.outputs)?;
+/// The steps a formatted trace shows from its start and its end; it elides those between,
+/// so a long trace of growing states formats in bounded space rather than quadratic.
+const HEAD: usize = 16;
+const TAIL: usize = 48;
+
+/// Write the initial state then each step of `replay`, numbered from it, eliding all but the
+/// first [`HEAD`] and last [`TAIL`] of its `len` steps.
+fn write_steps<M: Machine + fmt::Debug>(
+	f: &mut fmt::Formatter<'_>,
+	mut replay: Replay<'_, M>,
+	len: usize,
+) -> fmt::Result {
+	writeln!(f, "0: {:?}", replay.state())?;
+	while let Some(event) = replay.step() {
+		let index = replay.taken();
+		if index > HEAD && index + TAIL <= len {
+			if index == HEAD + 1 {
+				let elided = len - HEAD - TAIL;
+				writeln!(f, "... {elided} steps elided; replay the trace for them ...")?;
+			}
+			continue;
 		}
-		Ok(())
+		writeln!(f, "{index}: {event:?}\n   {:?}", replay.state())?;
+		if !replay.outputs().is_empty() {
+			writeln!(f, "   outputs: {:?}", replay.outputs())?;
+		}
 	}
+	Ok(())
 }
 
+/// Replays every step, but shows only the first 16 and last 48 of a longer trace.
 impl<M: Machine + fmt::Debug> fmt::Display for Trace<M> {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		writeln!(f, "0: {:?}", self.init)?;
-		for (i, step) in self.steps.iter().enumerate() {
-			step.write(f, i + 1)?;
-		}
-		Ok(())
+		write_steps(f, self.replay(), self.events.len())
 	}
 }
 
@@ -224,33 +320,42 @@ pub struct Violation<M: Machine> {
 	/// The path; for a step rule its last step is the one that breaks it, and for a property
 	/// the stem of a lasso, ending where its cycle starts.
 	pub trace: Trace<M>,
-	/// For a property, the steps from the trace's last state back to it, which the behavior
+	/// For a property, the events from the trace's last state back to it, which the behavior
 	/// repeats forever; empty where it stops stepping (stutters) there. `None` for a rule.
-	pub cycle: Option<Vec<Step<M>>>,
+	pub cycle: Option<Vec<M::Event>>,
 }
 
+impl<M: Machine> Violation<M> {
+	/// A cursor replaying the trace, then the cycle once if a property is broken.
+	pub fn replay(&self) -> Replay<'_, M> {
+		Replay::new(
+			&self.trace.init,
+			&self.trace.events,
+			self.cycle.as_deref().unwrap_or_default(),
+		)
+	}
+}
+
+/// Shows only the first 16 and last 48 steps of a longer lasso or trace, as [`Trace`]'s
+/// `Display` does.
 impl<M: Machine + fmt::Debug> fmt::Debug for Violation<M> {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		let stem = self.trace.events.len();
 		let Some(cycle) = &self.cycle else {
-			return write!(
-				f,
-				"{} broken after {} steps:\n{}",
-				self.rule,
-				self.trace.steps.len(),
-				self.trace
-			);
+			return write!(f, "{} broken after {stem} steps:\n{}", self.rule, self.trace);
 		};
-		write!(f, "{} broken by a lasso of {} steps", self.rule, self.trace.steps.len())?;
+		write!(f, "{} broken by a lasso of {stem} steps", self.rule)?;
 		if cycle.is_empty() {
-			writeln!(f, " that then stutters forever:\n{}", self.trace)
+			writeln!(f, " that then stutters forever:")?;
 		} else {
-			writeln!(f, " that then repeats {} steps forever:\n{}", cycle.len(), self.trace)?;
-			let start = self.trace.steps.len();
-			for (i, step) in cycle.iter().enumerate() {
-				step.write(f, start + i + 1)?;
-			}
-			Ok(())
+			writeln!(
+				f,
+				" that then repeats steps {} to {} forever:",
+				stem + 1,
+				stem + cycle.len()
+			)?;
 		}
+		write_steps(f, self.replay(), stem + cycle.len())
 	}
 }
 
@@ -1163,26 +1268,21 @@ fn verdict<M: Explore>(init: &M, nodes: &[Node], search: Search<M>) -> Result<St
 
 /// Replay the path to `end` from `init`.
 fn trace<M: Explore>(init: &M, nodes: &[Node], end: End<M>) -> Trace<M> {
-	let mut trace = path(init, nodes, end.index);
-	let reached = trace.steps.last().map_or(&trace.init, |step| &step.state);
+	let (mut events, state) = path(init, nodes, end.index);
 	assert!(
-		*reached == end.state,
+		state == end.state,
 		"a replayed path reached a different state: `events` or `step` is not deterministic"
 	);
-	if let Some(event) = end.last {
-		let mut state = end.state;
-		let mut outputs = Vec::new();
-		state
-			.step(event.clone(), &mut outputs)
-			.expect("a recorded step replays");
-		trace.steps.push(Step { event, state, outputs });
+	events.extend(end.last);
+	Trace {
+		init: init.clone(),
+		events,
 	}
-	trace
 }
 
 /// Replay the path to state `index` from `init`, offering each state its events again to
-/// find the one at each node's position.
-fn path<M: Explore>(init: &M, nodes: &[Node], index: u32) -> Trace<M> {
+/// find the one at each node's position, returning those events and the state reached.
+fn path<M: Explore>(init: &M, nodes: &[Node], index: u32) -> (Vec<M::Event>, M) {
 	let mut positions = Vec::new();
 	let mut at = index;
 	while at != 0 {
@@ -1192,33 +1292,27 @@ fn path<M: Explore>(init: &M, nodes: &[Node], index: u32) -> Trace<M> {
 	}
 
 	let mut state = init.clone();
-	let mut events = Vec::new();
-	let steps = positions
+	let mut offered = Vec::new();
+	let mut outputs = Vec::new();
+	let events = positions
 		.into_iter()
 		.rev()
 		.map(|position| {
-			events.clear();
-			state.events(&mut events);
+			offered.clear();
+			state.events(&mut offered);
 			assert!(
-				(position as usize) < events.len(),
+				(position as usize) < offered.len(),
 				"a replayed state offered fewer events: `events` is not deterministic"
 			);
-			let event = events.swap_remove(position as usize);
-			let mut outputs = Vec::new();
+			let event = offered.swap_remove(position as usize);
+			outputs.clear();
 			state
 				.step(event.clone(), &mut outputs)
 				.expect("a recorded step replays: `events` or `step` is not deterministic");
-			Step {
-				event,
-				state: state.clone(),
-				outputs,
-			}
+			event
 		})
 		.collect();
-	Trace {
-		init: init.clone(),
-		steps,
-	}
+	(events, state)
 }
 
 #[cfg(test)]
@@ -1362,10 +1456,7 @@ mod tests {
 		let back = Colliding { at: 0, exit: false };
 		let violation = violation(checker(exit.clone()).exact().check());
 		assert_eq!(violation.rule, "NoThree");
-		assert_eq!(
-			violation.trace.steps.iter().map(|step| step.event).collect::<Vec<_>>(),
-			[2, 3]
-		);
+		assert_eq!(violation.trace.events, [2, 3]);
 		assert!(checker(back.clone()).exact().find(|c, _| c.at == 2).unwrap().is_some());
 
 		// A fingerprint, however wide, merges 2 into 1, never expanding it.
@@ -1375,7 +1466,7 @@ mod tests {
 	}
 
 	fn path(trace: &Trace<Graph>) -> Vec<u8> {
-		trace.steps.iter().map(|step| step.event).collect()
+		trace.events.clone()
 	}
 
 	#[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1442,13 +1533,31 @@ mod tests {
 			.check(),
 		);
 		assert_eq!(violation.rule, "wrong subscription");
-		let [step] = violation.trace.steps.as_slice() else {
+		let steps = violation.trace.replay().steps();
+		let [step] = steps.as_slice() else {
 			panic!("expected a one-step trace: {violation:?}");
 		};
 		assert_eq!(step.event, Open::Retry);
 		assert!(step.state.open);
 		assert_eq!(step.outputs, [Wake(1), Wake(3)]);
 		assert!(format!("{violation:?}").contains("   outputs: [Wake(1), Wake(3)]\n"));
+	}
+
+	#[test]
+	fn replays_a_trace_one_step_at_a_time() {
+		let trace = checker(Graph::new(DIAMOND, &[]))
+			.find(|g, quiet| quiet && g.at == 4)
+			.unwrap()
+			.unwrap();
+		let mut replay = trace.replay();
+		assert_eq!((replay.state().at, replay.outputs(), replay.taken()), (0, &[][..], 0));
+		let mut seen = Vec::new();
+		while let Some(&event) = replay.step() {
+			seen.push((event, replay.state().at, replay.outputs().to_vec(), replay.taken()));
+		}
+		assert_eq!(seen, [(1, 1, vec![1], 1), (3, 3, vec![3], 2), (4, 4, vec![4], 3)]);
+		assert!(replay.step().is_none());
+		assert_eq!(replay.finish().at, 4);
 	}
 
 	#[test]
@@ -1461,7 +1570,7 @@ mod tests {
 			.check(),
 		);
 		assert_eq!(violation.rule, "unexpected retry");
-		assert_eq!(violation.trace.steps[0].event, Open::Retry);
+		assert_eq!(violation.trace.events[0], Open::Retry);
 	}
 
 	#[test]
@@ -1492,7 +1601,7 @@ mod tests {
 	fn breaks_an_initial_invariant_with_no_steps() {
 		let violation = violation(checker(Graph::new(DIAMOND, &[(Rule::Invariant, 0)])).check());
 		assert_eq!(violation.rule, "invariant");
-		assert!(violation.trace.steps.is_empty());
+		assert!(violation.trace.events.is_empty());
 	}
 
 	#[test]
@@ -1551,7 +1660,7 @@ mod tests {
 	fn reports_a_deadlock_by_default() {
 		let violation = violation(checker(Countdown { n: 3, leaky: false }).check());
 		assert_eq!(violation.rule, "Deadlock");
-		assert_eq!(violation.trace.steps.len(), 3);
+		assert_eq!(violation.trace.events.len(), 3);
 	}
 
 	#[test]
@@ -1578,7 +1687,7 @@ mod tests {
 		let Err(Error::Exceeded(exceeded)) = diamond().max_states(0).check() else {
 			panic!("expected the initial state past the bound");
 		};
-		assert!(exceeded.trace.steps.is_empty());
+		assert!(exceeded.trace.events.is_empty());
 		// A search that stops short has not ruled the goal out.
 		let Err(exceeded) = diamond().max_depth(1).find(|g, _| g.at == 7) else {
 			panic!("expected the depth bound exceeded");
@@ -1612,9 +1721,10 @@ mod tests {
 		assert_eq!(path(&trace), [1, 3, 4]);
 		assert_eq!(
 			trace
-				.steps
+				.replay()
+				.steps()
 				.iter()
-				.map(|step| step.outputs.as_slice())
+				.map(|step| step.outputs.clone())
 				.collect::<Vec<_>>(),
 			[&[1], &[3], &[4]]
 		);
@@ -1726,9 +1836,10 @@ mod tests {
 		let steps = |trace: &Trace<Net>| -> Vec<(usize, u8, Vec<u8>)> {
 			assert_eq!(trace.init.at, 0);
 			trace
-				.steps
-				.iter()
-				.map(|step| (step.event, step.state.at, step.outputs.clone()))
+				.replay()
+				.steps()
+				.into_iter()
+				.map(|step| (step.event, step.state.at, step.outputs))
 				.collect()
 		};
 		match result {
@@ -1836,7 +1947,12 @@ mod tests {
 	/// A witness, or the bound passed, with every trace step's event and state.
 	fn witness(result: Result<Option<Trace<Net>>, Exceeded<Net>>) -> String {
 		let steps = |trace: &Trace<Net>| -> Vec<(usize, u8)> {
-			trace.steps.iter().map(|step| (step.event, step.state.at)).collect()
+			trace
+				.replay()
+				.steps()
+				.iter()
+				.map(|step| (step.event, step.state.at))
+				.collect()
 		};
 		match result {
 			Ok(Some(trace)) => format!("found {:?}", steps(&trace)),
@@ -1977,9 +2093,7 @@ mod tests {
 		};
 		let one = checker(counters(u16::MAX)).check().unwrap();
 		assert_eq!((one.distinct, one.depth), (12 * 12 * 12 * 12, 44));
-		let trace = |result: Result<Stats, Error<Counters>>| -> Vec<(usize, bool)> {
-			violation(result).trace.steps.iter().map(|step| step.event).collect()
-		};
+		let trace = |result: Result<Stats, Error<Counters>>| -> Vec<(usize, bool)> { violation(result).trace.events };
 		let expected = trace(checker(counters(40)).check());
 		assert_eq!(expected.len(), 40);
 		for threads in [1, 8] {
@@ -1996,7 +2110,7 @@ mod tests {
 				);
 				assert_eq!(trace(many(40).check()), expected);
 				let found = many(u16::MAX).find(|c, _| c.n == [11, 10, 9, 8]).unwrap().unwrap();
-				assert_eq!(found.steps.len(), 38);
+				assert_eq!(found.events.len(), 38);
 			}
 		}
 		// The bound falls inside a level, whose states threads admit in any order; the search on
@@ -2009,10 +2123,7 @@ mod tests {
 			panic!("expected the state bound exceeded");
 		};
 		assert_eq!(many.stats, expected.stats);
-		assert_eq!(
-			many.trace.steps.iter().map(|step| step.event).collect::<Vec<_>>(),
-			expected.trace.steps.iter().map(|step| step.event).collect::<Vec<_>>()
-		);
+		assert_eq!(many.trace.events, expected.trace.events);
 	}
 
 	/// A fan from 0 out to 1 through 8, where 5 breaks `step`'s contract, moving on to 9 as it
@@ -2419,17 +2530,9 @@ mod tests {
 
 	/// Check that `trace` is a path the relay takes from its initial state, returning its last
 	/// state.
-	fn replays(trace: &Trace<Relay>) -> &Relay {
+	fn replays(trace: &Trace<Relay>) -> Relay {
 		assert_eq!(trace.init, Relay::new(trace.init.bug));
-		let mut state = &trace.init;
-		for step in &trace.steps {
-			let mut next = state.clone();
-			let mut outputs = Vec::new();
-			next.step(step.event, &mut outputs).expect("a trace step is enabled");
-			assert_eq!((&next, &outputs), (&step.state, &step.outputs));
-			state = &step.state;
-		}
-		state
+		trace.replay().finish()
 	}
 
 	/// Every state reachable from a relay, as many as its keys, checked: matching by a key
@@ -2478,12 +2581,13 @@ mod tests {
 				let reduced = checker(Relay::new(bug)).canonical(Relay::canonical);
 				let reduced = violation(if exact { reduced.exact() } else { reduced }.check());
 				assert_eq!((reduced.rule, full.rule), (rule, rule));
-				assert_eq!(reduced.trace.steps.len(), full.trace.steps.len());
+				assert_eq!(reduced.trace.events.len(), full.trace.events.len());
 				let last = replays(&reduced.trace);
 				match bug {
 					Bug::Invariant => assert_eq!(last.invariant(), Err(rule)),
 					Bug::Transition => {
-						let [.., before, step] = reduced.trace.steps.as_slice() else {
+						let steps = reduced.trace.replay().steps();
+						let [.., before, step] = steps.as_slice() else {
 							panic!("expected two steps or more");
 						};
 						assert_eq!(
@@ -2502,8 +2606,8 @@ mod tests {
 			.find(all_live)
 			.unwrap()
 			.unwrap();
-		assert_eq!(reduced.steps.len(), full.steps.len());
-		assert!(all_live(replays(&reduced), false));
+		assert_eq!(reduced.events.len(), full.events.len());
+		assert!(all_live(&replays(&reduced), false));
 		let never = |relay: &Relay, _| relay.subs.iter().any(|sub| sub.tries > 2);
 		assert!(
 			checker(Relay::new(Bug::None))
@@ -2518,7 +2622,7 @@ mod tests {
 	/// it first, yet the counts are one thread's, and the trace is one thread's own.
 	#[test]
 	fn canonical_threads_report_what_one_thread_does() {
-		let events = |trace: &Trace<Relay>| trace.steps.iter().map(|step| step.event).collect::<Vec<_>>();
+		let events = |trace: &Trace<Relay>| trace.events.clone();
 		let all_live = |relay: &Relay, _| relay.subs.iter().all(|sub| sub.live);
 		for exact in [false, true] {
 			let one = |bug| {

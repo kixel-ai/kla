@@ -1,0 +1,129 @@
+//! A trace's memory and formatted size stay bounded on a machine whose state grows every step.
+//!
+//! Its own test binary, so the counting allocator measures nothing else.
+
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
+
+use kla::{Disabled, Error, Explore, Machine};
+
+/// The system allocator, counting the bytes the calling thread holds and the most it held.
+struct Counting;
+
+thread_local! {
+	static HELD: Cell<isize> = const { Cell::new(0) };
+	static PEAK: Cell<isize> = const { Cell::new(0) };
+}
+
+fn record(bytes: isize) {
+	// `try_with` because a thread's last deallocations may run after its locals are gone.
+	let _ = HELD.try_with(|held| {
+		held.set(held.get() + bytes);
+		let _ = PEAK.try_with(|peak| peak.set(peak.get().max(held.get())));
+	});
+}
+
+// SAFETY: every call forwards its layout and pointer contract to `System` unchanged, and only
+// counts bytes besides.
+unsafe impl GlobalAlloc for Counting {
+	unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+		// SAFETY: the caller upholds `alloc`'s contract for `layout`.
+		let ptr = unsafe { System.alloc(layout) };
+		if !ptr.is_null() {
+			record(layout.size().cast_signed());
+		}
+		ptr
+	}
+
+	unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+		// SAFETY: the caller passes a pointer this allocator, so `System`, returned for `layout`.
+		unsafe { System.dealloc(ptr, layout) };
+		record(-layout.size().cast_signed());
+	}
+}
+
+#[global_allocator]
+static ALLOCATOR: Counting = Counting;
+
+/// The most bytes this thread held at once while running `f`, beyond what it held before.
+fn peak<T>(f: impl FnOnce() -> T) -> (usize, T) {
+	let before = HELD.with(Cell::get);
+	PEAK.with(|peak| peak.set(before));
+	let out = f();
+	let peak = PEAK.with(Cell::get) - before;
+	(peak.cast_unsigned(), out)
+}
+
+/// A log that every step appends to, so the state `n` steps in holds `n` entries and a trace
+/// cloning each state would hold `O(n²)` of them.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct Log(Vec<u64>);
+
+impl Machine for Log {
+	type Event = ();
+	type Output = usize;
+
+	fn step(&mut self, (): (), out: &mut Vec<usize>) -> Result<(), Disabled> {
+		self.0.push(self.0.len() as u64);
+		out.push(self.0.len());
+		Ok(())
+	}
+}
+
+impl Explore for Log {
+	fn events(&self, out: &mut Vec<()>) {
+		out.push(());
+	}
+}
+
+/// The bytes a bounded check of the log holds at its peak, checking the trace it returns.
+fn bounded(depth: usize, by_states: bool) -> usize {
+	let checker = kla::checker(Log(Vec::new()));
+	let checker = if by_states {
+		checker.max_states(depth + 1)
+	} else {
+		checker.max_depth(depth)
+	};
+	let (bytes, result) = peak(|| checker.check());
+	let Err(Error::Exceeded(exceeded)) = result else {
+		panic!("expected the bound exceeded");
+	};
+	// A step past the last admitted state, at `depth`.
+	assert_eq!(exceeded.trace.events.len(), depth + 1);
+	assert_eq!(exceeded.trace.replay().finish().0.len(), depth + 1);
+	bytes
+}
+
+/// The peak grows at most linearly with the depth: quadrupling it at most quadruples the bytes,
+/// where a trace cloning every state would grow them sixteenfold, to 64 MB at the deeper bound.
+#[test]
+fn bounded_check_holds_linear_memory() {
+	for by_states in [false, true] {
+		let (short, long) = (bounded(1_000, by_states), bounded(4_000, by_states));
+		assert!(
+			long < short * 6,
+			"{short} bytes at depth 1000, {long} at 4000 (by states: {by_states})"
+		);
+		// An eighth of what cloning each state would hold.
+		assert!(long < 4_000 * 4_000 * 8 / 16, "{long} bytes at depth 4000");
+	}
+}
+
+/// A long trace formats only its first 16 and last 48 steps, naming how many it elides.
+#[test]
+fn long_trace_formats_its_ends() {
+	let Err(error) = kla::checker(Log(Vec::new())).max_depth(199).check() else {
+		panic!("expected the bound exceeded");
+	};
+	let text = format!("{error:?}");
+	assert!(text.contains("\n16: ()\n"), "{text}");
+	assert!(
+		text.contains("\n... 136 steps elided; replay the trace for them ...\n153: ()\n"),
+		"{text}"
+	);
+	assert!(!text.contains("\n17: ()\n"), "{text}");
+	assert!(text.contains("\n200: ()\n"), "{text}");
+	assert!(text.contains("   outputs: [200]\n"), "{text}");
+	// The header, the initial state, 64 steps of three lines each, and the elision.
+	assert_eq!(text.lines().count(), 1 + 1 + 64 * 3 + 1);
+}

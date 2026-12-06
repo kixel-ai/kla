@@ -9,8 +9,10 @@ invariant, a rule about each step's event, resulting state, and outputs, and a r
 state where nothing is enabled, which by default reports every such state as a deadlock, as TLC
 does; a machine meant to stop overrides it. A broken rule comes back with a shortest trace to it.
 `find` returns a shortest trace to a state a goal holds in, a witness that the search reaches
-what a rule is about. Each trace step records its event, resulting state, and outputs in
-emission order. `.max_states(n)` and `.max_depth(d)` stop a search that outgrows what its model
+what a rule is about. A trace keeps its initial state and events and replays them one step
+at a time, lending each state reached and its outputs in emission order, so it holds one state
+however long it runs; `replay().steps()` clones every state where that is wanted. A trace's
+`Display` and a violation's `Debug` show only the first 16 and last 48 steps of a longer one. `.max_states(n)` and `.max_depth(d)` stop a search that outgrows what its model
 was meant to cover with a trace into the excess, rather than letting it exhaust memory.
 `.parallel()` and `.threads(n)` run `check` and `find` on several threads, all expanding one
 level at a time over a sharded visited set, for the same verdict, trace, and counts as one
