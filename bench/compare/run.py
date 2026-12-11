@@ -1,0 +1,188 @@
+#!/usr/bin/env python3
+"""Compare kla against stateright and TLC on the same models, one fresh process per sample."""
+
+import argparse
+import csv
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import time
+from urllib.request import urlopen
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+KIO = "83330d603dbf330eee226e95672456e012776d57"
+MOQ = "b45179d39b1148cb9d3628bc73e1bed08ec2ab35"
+STATERIGHT = "0.31.0"
+
+CASES = {
+	"credit-live": 41_622,
+	"credit-streams": 296_373,
+	"credit-four": 10_969_374,
+	"abp": 810_000,
+}
+
+RUST_TOOLS = (
+	"kla-check-1",
+	"kla-check-8",
+	"kla-exact-1",
+	"kla-exact-8",
+	"kla-live-1",
+	"stateright-1",
+	"stateright-8",
+)
+
+TLC_CASES = {
+	"credit-live": "SendCreditLive.cfg",
+	"credit-streams": "SendCreditStreams.cfg",
+}
+
+TLC_TOOLS = (
+	"tlc-safety-1",
+	"tlc-safety-8",
+	"tlc-live-1",
+	"tlc-live-8",
+)
+
+
+def command(*args, cwd, **kwargs):
+	return subprocess.run(args, cwd=cwd, check=True, **kwargs)
+
+
+def prepare_rust(work):
+	runner = work / "runner"
+	runner.mkdir(parents=True, exist_ok=True)
+	source = f"https://raw.githubusercontent.com/kixel-ai/kio/{KIO}/lab/pure-machine/src"
+	for name in ("send_credit.rs", "send_credit/world.rs"):
+		path = runner / "src" / name
+		path.parent.mkdir(parents=True, exist_ok=True)
+		if not path.exists():
+			with urlopen(f"{source}/{name}") as response:
+				source_text = response.read().replace(b"kio::model", b"kla")
+			if name == "send_credit/world.rs":
+				old = b"fn transition(&self, next: &Self)"
+				if source_text.count(old) != 1:
+					raise ValueError("world.rs: expected one transition rule to update")
+				source_text = source_text.replace(
+					old, b"fn transition(&self, _: &Self::Event, next: &Self, _: &[Self::Output])"
+				)
+			path.write_bytes(source_text)
+	shutil.copyfile(HERE / "main.rs", runner / "src" / "main.rs")
+	shutil.copyfile(ROOT / "bench" / "state-matching" / "abp.rs", runner / "src" / "abp.rs")
+	(runner / "Cargo.toml").write_text(
+		'[package]\nname = "kla-compare"\nversion = "0.0.0"\n'
+		'edition = "2024"\npublish = false\n\n[dependencies]\n'
+		f'kla = {{ path = {json.dumps(str(ROOT))} }}\n'
+		f'stateright = "={STATERIGHT}"\n'
+		"\n[workspace]\n",
+		encoding="utf-8",
+	)
+	return runner
+
+
+def prepare_tla(work):
+	tla_dir = work / "tla"
+	tla_dir.mkdir(parents=True, exist_ok=True)
+	base = f"https://raw.githubusercontent.com/moq-dev/moq/{MOQ}/rs/moq-net/verify/credit"
+	for name in ("SendCredit.tla", "SendCreditLive.cfg", "SendCreditStreams.cfg"):
+		dest = tla_dir / name
+		if not dest.exists():
+			with urlopen(f"{base}/{name}") as response:
+				dest.write_bytes(response.read())
+		if name.endswith(".cfg"):
+			# Safety-only variant removes PROPERTIES Progress to match safety-only checkers.
+			safety = dest.read_text(encoding="utf-8")
+			safety = re.sub(r"\nPROPERTIES\s*\n\s*Progress\s*", "\n", safety)
+			(tla_dir / name.replace(".cfg", ".safety.cfg")).write_text(safety, encoding="utf-8")
+	return tla_dir
+
+
+def measure_rust(binary, case, tool):
+	result = command(binary, case, tool, cwd=binary.parent, stdout=subprocess.PIPE, text=True)
+	verdict, states, seconds, peak_bytes = result.stdout.strip().split(",")
+	states, peak_bytes = int(states), int(peak_bytes)
+	seconds = float(seconds)
+	if verdict != "pass" or states <= 0 or seconds <= 0 or peak_bytes <= 0:
+		raise ValueError(f"invalid measurement for {case}/{tool}")
+	return states, seconds, peak_bytes
+
+
+def measure_tlc(tla_dir, case, tool):
+	workers = "8" if tool.endswith("-8") else "1"
+	cfg = TLC_CASES[case]
+	if "safety" in tool:
+		cfg = cfg.replace(".cfg", ".safety.cfg")
+	meta = tla_dir / f"states-{case}-{tool}-{os.getpid()}"
+	if meta.exists():
+		shutil.rmtree(meta)
+	cmd = [
+		"tlc",
+		"-workers",
+		workers,
+		"-deadlock",
+		"-cleanup",
+		"-nowarning",
+		"-metadir",
+		str(meta),
+		"-config",
+		cfg,
+		"SendCredit.tla",
+	]
+	start = time.perf_counter()
+	proc = subprocess.Popen(cmd, cwd=tla_dir, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+	output = proc.stdout.read()
+	_, status, rusage = os.wait4(proc.pid, 0)
+	seconds = time.perf_counter() - start
+	if meta.exists():
+		shutil.rmtree(meta, ignore_errors=True)
+	if not os.WIFEXITED(status) or os.WEXITSTATUS(status) != 0:
+		raise RuntimeError(f"tlc failed for {case}/{tool}:\n{output}")
+	matches = re.findall(r"([0-9,]+)\s+distinct states found", output)
+	if not matches:
+		raise ValueError(f"could not parse TLC state count for {case}/{tool}:\n{output}")
+	states = int(matches[-1].replace(",", ""))
+	# Linux ru_maxrss is in KiB.
+	peak_bytes = rusage.ru_maxrss * 1024
+	return states, seconds, peak_bytes
+
+
+def main():
+	parser = argparse.ArgumentParser(description=__doc__)
+	parser.add_argument("--runs", type=int, default=3)
+	parser.add_argument("--case", choices=CASES, action="append")
+	parser.add_argument("--skip-tlc", action="store_true")
+	args = parser.parse_args()
+	if sys.platform != "linux":
+		parser.error("this comparison harness measures Linux VmHWM and wait4 ru_maxrss")
+	work = ROOT / ".tmp" / "kla-compare"
+	runner = prepare_rust(work)
+	command("cargo", "build", "--release", "--target-dir", work / "target", cwd=runner)
+	binary = work / "target" / "release" / "kla-compare"
+	have_tlc = (not args.skip_tlc) and (shutil.which("tlc") is not None)
+	tla_dir = prepare_tla(work) if have_tlc else None
+
+	writer = csv.writer(sys.stdout, lineterminator="\n")
+	writer.writerow(("case", "tool", "run", "states", "seconds", "states_per_second", "peak_rss_bytes", "peak_bytes_per_state"))
+	for case in args.case or CASES:
+		tools = list(RUST_TOOLS)
+		if have_tlc and case in TLC_CASES:
+			tools.extend(TLC_TOOLS)
+		for run in range(args.runs):
+			order = tools[run % len(tools) :] + tools[: run % len(tools)]
+			for tool in order:
+				if tool.startswith("tlc-"):
+					states, seconds, peak_bytes = measure_tlc(tla_dir, case, tool)
+				else:
+					states, seconds, peak_bytes = measure_rust(binary, case, tool)
+				if states != CASES[case]:
+					raise ValueError(f"{case}/{tool}: expected {CASES[case]} states, got {states}")
+				writer.writerow((case, tool, run + 1, states, f"{seconds:.6f}", f"{states / seconds:.1f}", peak_bytes, f"{peak_bytes / states:.1f}"))
+				sys.stdout.flush()
+
+
+if __name__ == "__main__":
+	main()
