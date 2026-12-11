@@ -1,0 +1,77 @@
+name: Release
+
+# Publishes kla to crates.io when main carries a version crates.io lacks.
+# Packaging runs in an unprivileged job before publishing so build scripts never run beside
+# the OIDC token.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: github.repository_owner == 'kixel-ai' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      publish: ${{ steps.plan.outputs.publish }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: plan
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 --locked |
+            jq -er '.packages[] | select(.name == "kla") | .version')
+          state=$(curl --fail --silent --show-error --header 'Cache-Control: no-cache' https://index.crates.io/3/k/kla |
+            jq -ser --arg version "$version" '
+              if length == 0 or any(.[]; .name != "kla" or (.vers | type) != "string") then
+                error("invalid kla index")
+              elif any(.[]; .vers == $version) then "published"
+              else "new"
+              end')
+          echo "kla $version: $state"
+          if [ "$state" = new ]; then
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  package:
+    needs: plan
+    if: needs.plan.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/nix
+      - run: nix develop --command cargo package --locked --all-features
+
+  publish:
+    needs: [plan, package]
+    if: needs.plan.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: crates-io
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: auth
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+      - name: Publish kla
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+        run: cargo publish --locked --no-verify

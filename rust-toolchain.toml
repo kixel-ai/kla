@@ -1,4 +1,3 @@
 [toolchain]
-# Matches rust-toolchain-stable.toml at the repository root.
 channel = "1.98.1"
 components = ["rustfmt", "clippy", "rust-src", "rust-analyzer", "llvm-tools"]

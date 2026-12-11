@@ -1,0 +1,74 @@
+# `just ci` runs the gate tier, which check.yml reruns after each push to main; `just check` and `just test` run its
+# lint and test halves. Each test's `paths` are the files it reads, so `quest test` skips a test no change reaches and
+# reuses its pass for the same files. A test without `paths` reads every file.
+
+[repo]
+# mkFlake builds the dev shell's toolchain from it.
+shell = ["rust-toolchain.toml"]
+
+# The files `quest fmt` (mkFlake's treefmt) formats, checked without writing, so no test rewrites what another reads,
+# then the Python and shell lints.
+[tests.lint]
+tier = "gate"
+paths = ["**/*.rs", "**/*.sh", ".envrc", ".githooks/*", "**/*.nix", "**/*.toml", ".editorconfig", "**/*.py"]
+run = """
+# The working tree's files, as the test's cache hashes them: tracked and untracked, unignored, less those deleted unstaged.
+listed() {
+	git ls-files -z --cached --others --exclude-standard -- "$@" | while IFS= read -r -d '' file; do
+		if [[ -e $file ]]; then printf '%s\\0' "$file"; fi
+	done
+}
+listed '*.rs' | xargs -0 -r rustfmt --check --config skip_children=true --edition 2024
+listed '*.sh' .envrc | xargs -0 -r shfmt -d
+listed '*.nix' | xargs -0 -r nixfmt --check
+taplo format --check
+ruff check --select F
+listed '*.sh' | xargs -0 -r shellcheck
+"""
+
+[tests.actionlint]
+tier = "gate"
+paths = [".github/"]
+run = """
+actionlint
+zizmor --offline --quiet .github
+"""
+
+# Queries no live database (only crates.io for crates not yet cached); advisories runs in the nightly tier.
+[tests.deny]
+tier = "gate"
+paths = ["Cargo.toml", "Cargo.lock", "deny.toml"]
+run = """
+cargo fetch --locked
+cargo deny --locked --offline check licenses bans sources
+"""
+
+[tests.clippy]
+tier = "gate"
+paths = ["src/", "tests/", "Cargo.toml", "Cargo.lock", "clippy.toml", ".cargo/"]
+caches = ["mbx"]
+run = """
+cargo clippy --locked --all-targets -- -D warnings
+cargo shear
+cargo sort --workspace --check --no-format
+"""
+
+[tests.test]
+tier = "gate"
+paths = ["src/", "tests/", "Cargo.toml", "Cargo.lock", ".cargo/", ".config/nextest.toml"]
+caches = ["mbx"]
+run = """
+cargo nextest run --locked
+cargo test --locked --doc
+"""
+
+# Reads every quest and root file it links.
+[tests.quest-check]
+tier = "gate"
+run = "quest check"
+
+# The locked dependency tree against today's RustSec advisories.
+[tests.advisories]
+tier = "nightly"
+cache = false
+run = "cargo deny --locked check advisories"

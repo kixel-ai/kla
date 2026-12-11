@@ -1,0 +1,20 @@
+# cargo-deny policy. `just check` runs licenses, bans, and sources against the lockfile alone; the nightly tier
+# runs advisories against the live RustSec database.
+
+[advisories]
+# Unmaintained crates fail only when kla depends on them directly.
+unmaintained = "workspace"
+yanked = "deny"
+
+[licenses]
+# Licenses compatible with kla's MIT OR Apache-2.0.
+allow = ["Apache-2.0", "MIT"]
+confidence-threshold = 0.9
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

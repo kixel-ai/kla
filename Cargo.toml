@@ -5,13 +5,12 @@ version = "0.4.0"
 edition = "2024"
 rust-version = "1.88"
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/kixel-ai/rust2"
+repository = "https://github.com/kixel-ai/kla"
 keywords = ["model-checking", "state-machine", "verification", "tla"]
 categories = ["development-tools::testing"]
-exclude = ["/bench"]
+include = ["/Cargo.toml", "/LICENSE-APACHE", "/LICENSE-MIT", "/README.md", "/src", "/tests"]
 
 [workspace]
-# Its own workspace on moq's stable toolchain, rust-toolchain.toml here, apart from the drivers' nightly.
 resolver = "3"
 
 [workspace.lints.clippy]

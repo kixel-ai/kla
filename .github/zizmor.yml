@@ -1,0 +1,4 @@
+rules:
+  # GitHub's `$/` self-repository syntax is rejected by actionlint 1.7.12 (rhysd/actionlint#711).
+  self-repository:
+    disable: true

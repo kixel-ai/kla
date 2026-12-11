@@ -15,7 +15,7 @@ from urllib.request import urlopen
 
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parents[2]
+ROOT = HERE.parents[1]
 KIO = "83330d603dbf330eee226e95672456e012776d57"
 MOQ = "6287d5a4e501103ea420583381a78dd3e3da0389"
 CASES = {"spans": None, "abp": 810_000, "credit-live": 41_622, "credit-streams": 296_373, "credit-four": None}
@@ -80,7 +80,7 @@ impl kla::Fair for Spans {
 	), encoding="utf-8")
 	manifest = moq / "Cargo.toml"
 	manifest.write_text(manifest.read_text(encoding="utf-8").replace(
-		"[dependencies]\n", f'[dependencies]\nkla = {{ path = {json.dumps(str(ROOT / "kla"))} }}\n', 1,
+		"[dependencies]\n", f'[dependencies]\nkla = {{ path = {json.dumps(str(ROOT))} }}\n', 1,
 	), encoding="utf-8")
 
 
@@ -108,7 +108,7 @@ def prepare(work):
 	(runner / "Cargo.toml").write_text(
 		'[package]\nname = "kla-state-matching"\nversion = "0.0.0"\n'
 		'edition = "2024"\npublish = false\n\n[dependencies]\n'
-		f'kla = {{ path = {json.dumps(str(ROOT / "kla"))} }}\n'
+		f'kla = {{ path = {json.dumps(str(ROOT))} }}\n'
 		f'moq-net = {{ path = "../moq-{MOQ}/rs/moq-net", features = ["async"] }}\n\n'
 		"[target.'cfg(windows)'.dependencies]\n"
 		'windows-sys = { version = "=0.61.2", features = ["Win32_System_ProcessStatus", "Win32_System_Threading"] }\n'

@@ -1,0 +1,30 @@
+# Commits
+
+PRs into `main` land as squash commits, so the PR title becomes the commit subject.
+
+- Use conventional-commit subjects (`feat: ...`, `fix: ...`, `chore: ...`, `docs: ...`).
+- Never commit compiled binaries or build output.
+
+# PRs
+
+Keep the body short and structured, not narrated.
+Have at least these sections:
+
+- **Problem**: a summary of the problem and why this PR is needed.
+- **Approach**: a summary of the approach taken to solve the problem.
+- **Impact**: a bullet point for every public API change.
+- **Alternatives**: any alternative approaches considered.
+- **Follow-ups**: any issues encountered or quests created.
+
+# Landing
+
+CI runs no checks on pull requests; `check.yml` reruns `just ci` after each push to `main`.
+`just ci` runs `quest.toml`'s gate tests, reusing a test's cached pass when the files it reads are unchanged; `just ci --no-cache` reruns them all.
+Dependabot runs nothing locally, so run `just ci` on its PR's head before landing it.
+The admin bypass of `main`'s rulesets is for emergencies.
+
+# Releases
+
+`release.yml` publishes `kla` to crates.io on each push to `main` (or manual dispatch on `main`) whenever `Cargo.toml` holds a version crates.io lacks.
+Packaging runs in an unprivileged job before publishing so build scripts never run beside the OIDC token.
+crates.io trusts only `.github/workflows/release.yml` in the `crates-io` environment, which only `main` may deploy to.

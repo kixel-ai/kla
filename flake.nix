@@ -1,0 +1,39 @@
+{
+  description = "kla: exhaustive, breadth-first model checker for pure Rust state machines";
+
+  # Kixel Quest's binary cache, which quest.toml opts this repository into.
+  nixConfig = {
+    extra-substituters = [ "https://nix.kixel.quest" ];
+    extra-trusted-public-keys = [ "nix.kixel.quest-2:VxG5pPqlpBKsAoH+pudaBvTehL5DRBbkMtblKZnK8qY=" ];
+  };
+
+  inputs = {
+    # quest's nixpkgs, so every repository's dev shell gets the same C compiler and mbx
+    # shares build scripts, proc-macros, and the crates built on them across repositories.
+    nixpkgs.follows = "quest/nixpkgs";
+    # The quest CLI and `lib.mkFlake`, which builds the dev shell and serves the quest guide and
+    # skills the stubs in .claude/skills call. `nix flake update quest` upgrades them.
+    quest.url = "github:kixel-ai/quest";
+  };
+
+  outputs =
+    {
+      self,
+      nixpkgs,
+      quest,
+    }:
+    quest.lib.mkFlake {
+      inherit self nixpkgs;
+      # Only rust-toolchain.toml's components, which CI and release builds also install.
+      rust.extensions = [ ];
+      perSystem =
+        { pkgs, ... }:
+        {
+          shell.packages = with pkgs; [
+            # bench/state-matching/run.py is Python.
+            python3
+            ruff
+          ];
+        };
+    };
+}

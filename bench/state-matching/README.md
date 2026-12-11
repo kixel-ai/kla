@@ -197,13 +197,13 @@ counts were left unmeasured to keep the shared host's load down.
 From the repository root on Linux, run:
 
 ```sh
-quest gate nix develop --command python3 kla/bench/state-matching/run.py
+quest gate nix develop --command python3 bench/state-matching/run.py
 ```
 
 On Windows with the repository's pinned Rust toolchain and Python 3.12 or later, run:
 
 ```powershell
-quest gate python kla/bench/state-matching/run.py
+quest gate python bench/state-matching/run.py
 ```
 
 The runner builds one release binary against this checkout's kla, in
