@@ -32,11 +32,11 @@ a { text-decoration: none }
 button { padding: 0; border: none; background: none }
 :focus-visible { outline: 3px solid var(--mint); outline-offset: 5px }
 a:hover, button:hover { color: var(--mint) }
-button:disabled { cursor: default }
+[hidden] { display: none }
 svg { width: 1.1em; height: 1.1em; flex: none }
 svg:not([fill]) { fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round }
 .symbols { display: none }
-code { font-family: var(--mono); font-size: .91em; font-weight: 500 }
+
 .wrap { width: min(82%, 1180px); margin-inline: auto }
 .hero {
 	position: relative;
@@ -45,7 +45,7 @@ code { font-family: var(--mono); font-size: .91em; font-weight: 500 }
 	background: #090c1c;
 	--sky: clamp(1270px, 125vw, 1840px);
 	min-height: calc(var(--sky) * 280 / 720);
-	padding-bottom: 8.2rem;
+	padding-bottom: 6.6rem;
 }
 .scene {
 	position: absolute;
@@ -62,14 +62,16 @@ code { font-family: var(--mono); font-size: .91em; font-weight: 500 }
 .scene img {
 	position: absolute;
 	left: 57.3611%;
-	top: 27.1429%;
+	top: 28.5%;
+	image-rendering: auto;
+	filter: drop-shadow(0 .4rem .3rem #120d2655);
 	width: 22.3611%;
 	height: auto;
 }
 @media (min-width: 1840px) {
 	.scene { mask-image: linear-gradient(90deg, transparent, black 15% 85%, transparent) }
 }
-header, nav, nav a, .label, .actions, .command, .primary, .text-link, .controls, footer { display: flex; align-items: center }
+header, nav, nav a, .label, .actions, .primary, .text-link, footer { display: flex; align-items: center }
 header { justify-content: space-between; padding-top: 1.85rem }
 .brand img { display: block; width: 7.25rem; height: auto }
 nav { gap: clamp(1.5rem, 3vw, 3rem); font-size: 1rem; font-weight: 600 }
@@ -77,8 +79,8 @@ nav a { gap: .28em }
 nav a svg { width: .88em; height: .88em }
 .github { gap: .58em; border: 1px solid #ffffff45; border-radius: .65rem; padding: .55rem 1.05rem; background: #10132899 }
 .github svg { width: 1.24rem; height: 1.24rem }
-.github:hover, .fix:hover { border-color: var(--mint) }
-.intro { padding-top: clamp(4rem, 6.3vw, 6.7rem) }
+.github:hover { border-color: var(--mint) }
+.intro { padding-top: clamp(4rem, 5vw, 5rem) }
 .label {
 	color: var(--mint);
 	text-transform: uppercase;
@@ -91,68 +93,46 @@ h1, h2 { font-weight: 700; letter-spacing: -.062em; text-wrap: balance }
 h1 { font-size: clamp(3.6rem, 5.55vw, 5.14rem); line-height: 1.04; margin: .24em 0 .28em }
 h1 span { color: var(--orange) }
 p { color: var(--dim); font-size: 1.14rem; text-wrap: pretty }
-.lede { width: min(46%, 32rem); font-size: clamp(1.08rem, 1.47vw, 1.28rem); color: #c6c8d8; line-height: 1.55 }
-.lede code { font-size: .88em; color: var(--text); white-space: nowrap }
-.actions { margin-top: 2.15rem; gap: .95rem }
-.primary, .command {
-	border: 1px solid #393d55;
-	border-radius: .7rem;
-	font-size: 1rem;
-	background: #101426eb;
-	min-height: 3.45rem;
+.prompt {
+	width: min(49%, 35.5rem);
+	padding: 1.3rem 1.5rem;
+	border: 1px solid #42425e;
+	border-radius: 1rem;
+	background: linear-gradient(110deg, #161a30f5, #111426ed);
+	box-shadow: 0 10px 40px #090c1922;
 }
-.primary { gap: .9em; padding: 0 1.25em; background: var(--orange); border-color: #ffa059; color: #150f19; font-weight: 700 }
+#prompt {
+	color: #eeedf5;
+	font-size: clamp(1rem, 1.3vw, 1.14rem);
+	line-height: 1.55;
+	user-select: all;
+}
+.actions { margin-top: 1.2rem; gap: 1rem }
+.primary {
+	flex-shrink: 0;
+	border: 1px solid #ffa059;
+	border-radius: .6rem;
+	background: var(--orange);
+	color: #150f19;
+	gap: .65em;
+	padding: .75em 1.1em;
+	font-weight: 700;
+}
 .primary:hover { background: #ffab66; color: #150f19 }
-.primary svg, .text-link[download] svg { transform: rotate(90deg); stroke-width: 2.5 }
-.command { padding-left: 1.05rem; position: relative; gap: .5em }
-.command code { user-select: all; font-size: .935em }
-.command::before { content: "$"; color: var(--mint); font: 600 .95rem var(--mono) }
-.command button { color: var(--dim); padding-inline: .85em; align-self: stretch; line-height: 0 }
-.command button:hover { color: var(--mint) }
-.command button[hidden] + span { margin-left: .8em }
-.command span:not(:empty) {
-	position: absolute;
-	top: calc(100% + .5rem);
-	right: 0;
-	border-radius: .5rem;
-	padding: .25em .8em;
-	background: var(--mint);
-	color: var(--bg);
-	font-size: .9rem;
-}
+.actions > span { font-size: .9rem; color: var(--dim) }
 section { border-bottom: 1px solid var(--line); padding-block: 5.25rem }
 .split { display: grid; grid-template-columns: 40% 51%; gap: 9%; align-items: center }
-#example { padding-top: 4rem }
+#how { padding-top: 3.25rem }
 h2 { font-size: clamp(2.3rem, 3.85vw, 3.45rem); line-height: 1.08; margin: .4em 0 }
 .text-link { gap: .55em; width: fit-content; color: var(--orange); margin-top: 1.3em; font-weight: 700 }
-.panel { background: #101426; border: 1px solid #323751; border-radius: 1rem; overflow: hidden; font-family: var(--mono) }
-.bar { border-bottom: 1px solid var(--line); padding: 1.1rem 1.5rem; display: flex; align-items: center; justify-content: space-between }
-.bar span { display: flex; gap: .65em; align-items: center; font-size: .95rem }
-.bar svg { color: var(--dim) }
-.bar .verdict { font-size: .82rem; color: #ff9982 }
-.verdict::before { content: ""; width: .56rem; height: .56rem; border-radius: 50%; background: currentColor; box-shadow: 0 0 .7rem currentColor }
-.player, noscript p { padding: 1.6rem }
-.steps { position: relative; display: flex; justify-content: space-between; gap: .45rem; isolation: isolate }
-.steps::before { content: ""; height: 2px; background: #454861; position: absolute; inset: 50% 0 auto; z-index: -1 }
-.steps button {
-	font-size: .91rem;
-	background: #191e34;
-	border: 1px solid #383f60;
-	border-radius: .48rem;
-	width: min(22%, 6rem);
-	min-height: 2.65rem;
-}
-.steps button:hover { border-color: var(--mint) }
-.steps [aria-pressed="true"] { color: var(--orange); border-color: currentColor; background: #372330 }
-.values { display: flex; gap: 1.6rem; margin-block: 1.35rem .65rem; font-size: 1.12rem }
-.values b { color: var(--orange) }
-.display p { font: 500 1.06rem/1.45 Space, sans-serif; min-height: 3.1rem }
-.controls { margin-top: 1.4rem; justify-content: space-between; font: 700 1rem Space, sans-serif }
-.next { display: flex; align-items: center; gap: .45em; min-height: 2.6rem }
-.fix { color: var(--mint); padding: .55em 1em; border: 1px solid #32746a; background: #103431; border-radius: .5rem }
-.fixed .verdict, .fixed .values b, .fixed .steps button[aria-pressed="true"] { color: var(--mint) }
-.fixed .steps button[aria-pressed="true"] { background: #103431 }
-.fixed .steps button:last-child { color: var(--dim); text-decoration: line-through }
+ol { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4rem; list-style: none; margin: 3.5rem 0 3rem; padding: 0 }
+li svg { width: 5rem; height: 3rem; color: var(--mint) }
+li circle { fill: var(--bg) }
+li .end { stroke: var(--orange); stroke-width: 3 }
+h3 { letter-spacing: -.035em; font-size: 1.55rem; margin: 1rem 0 .5rem }
+li p, .scope { font-size: 1.075rem }
+.scope { border-left: 2px solid var(--orange); padding-left: 1.3rem; max-width: 60rem }
+.scope strong { color: var(--text) }
 figure { color: var(--dim); font-family: var(--mono); font-size: .86rem }
 figcaption, .legend, .legend span, .bars { display: flex; align-items: center }
 figcaption { color: var(--text); font: 700 1.3rem Space, sans-serif; justify-content: space-between }
@@ -163,32 +143,22 @@ figcaption span { font-size: .95rem; font-weight: 500; color: var(--dim) }
 .legend span::before { width: .75em; height: .75em }
 .legend span + span::before, .bars div div + div::before { background: var(--mint) }
 .bars { gap: 1em; margin: 1.1rem 0; color: var(--text) }
-.bars > span { width: 5em; flex-shrink: 0; color: var(--dim) }
+.bars > span { width: 9ch; flex-shrink: 0; color: var(--dim) }
 .bars > div { flex: 1 }
 .bars div div { display: flex; align-items: center; gap: .85em; white-space: nowrap }
 .bars div div::before { width: calc((100% - 5.4em) * var(--ratio)); height: .8em }
 .bars div div + div { margin-top: .2rem }
 figure p { font: 500 .94rem/1.55 Space, sans-serif; margin-top: 1.6rem }
-.learn h2 { margin: 0 0 1rem }
-.learn p a { color: var(--mint) }
-.learn p a:hover { text-decoration: underline }
-.methods { display: grid; margin-top: 3rem; grid-template-columns: repeat(3, 1fr); gap: 4rem }
-.methods a { border-top: 2px solid var(--line); padding-top: 1.5rem; color: var(--orange) }
-.methods a:hover { border-color: var(--mint); color: var(--mint) }
-.methods code { font-size: 1.22rem }
-.methods svg { float: right; margin-top: .5rem }
-.methods span { display: block; color: var(--dim); margin-top: .65em; font-size: 1.08rem }
-.learn .text-link { margin-top: 3rem }
 footer { gap: 2rem; padding-block: 2rem; color: var(--dim) }
 footer .brand { margin-right: auto }
 footer img { max-width: 5.5rem }
 @media (min-width: 901px) and (max-width: 1150px) {
 	.wrap { width: 88% }
 	.actions { font-size: .9rem; gap: .7em }
-	.primary, .command { font-size: inherit }
 	.scene { left: 52% }
 	.split { grid-template-columns: 41% 55%; gap: 4% }
-	.lede { width: 52% }
+	.prompt { width: 53% }
+	ol { gap: 2.5rem }
 }
 @media (max-width: 900px) {
 	.wrap { width: min(88%, 40rem) }
@@ -200,14 +170,16 @@ footer img { max-width: 5.5rem }
 	.intro { padding-top: 3.2rem; text-align: center }
 	h1 { font-size: clamp(2.5rem, 9.9vw, 4.4rem); margin-block: .35em }
 	.intro .label, .actions { justify-content: center }
-	.lede { width: min(100%, 29rem); margin: auto }
+	.prompt { width: min(100%, 34rem); margin: auto; text-align: left }
 	.actions { margin-top: 1.55rem }
 	.split { display: block }
-	.panel, figure { margin-top: 2.3rem }
-	section, #example { padding-block: 4rem }
+	figure { margin-top: 2.3rem }
+	section, #how { padding-block: 4rem }
 	h2 br { display: none }
-	.methods { grid-template-columns: auto; gap: 1.75rem }
-	.methods a { padding-top: 1.2rem }
+	ol { grid-template-columns: auto; gap: 2rem; margin: 2.5rem 0 }
+	li { display: grid; grid-template-columns: 4.6rem 1fr; gap: .5rem 1.35rem }
+	li p { grid-column: 2 }
+	h3 { margin: 0; align-self: center }
 }
 @media (max-width: 590px) {
 	.brand img { width: 5.7rem }
@@ -215,21 +187,17 @@ footer img { max-width: 5.5rem }
 	.github { padding: .43em .8em }
 	.label { font-size: .75rem }
 	.intro { padding-top: 2.7rem }
-	.actions { flex-direction: column; gap: .75rem }
-	.primary, .command { justify-content: center; width: min(100%, 17rem); min-height: 3rem }
-	.command { font-size: .94rem; padding-left: .75rem }
-	.command span:not(:empty) { top: auto; bottom: 105% }
-	.lede, p { font-size: 1.035rem }
+	.prompt { padding: 1.1rem }
+	.actions { margin-top: 1rem; flex-direction: column; gap: .7rem }
+	.primary { justify-content: center; width: 100%; min-height: 3rem }
+	.actions > span { font-size: .85rem }
+	p, li p, .scope { font-size: 1.025rem }
+	li { display: block }
+	h3 { margin: .4rem 0 }
 	.hero { --sky: 218vw }
 	h1 { font-size: clamp(2rem, 10.5vw, 3.7rem) }
-	section, #example { padding-block: 3.25rem }
+	section, #how { padding-block: 3.25rem }
 	h2 { font-size: clamp(2rem, 8.6vw, 2.6rem) }
-	.bar { padding: .95rem 1rem }
-	.bar .verdict { font-size: .71rem }
-	.player { padding: 1.15rem .95rem }
-	.steps button { font-size: .79rem; width: 23% }
-	.values { gap: .85rem; justify-content: space-between; font-size: .985rem }
-	.display p { min-height: 4.55rem; font-size: 1rem }
 	.legend { gap: 1rem; font-size: .82rem }
 	figcaption { align-items: start; flex-direction: column; gap: .5rem }
 	.bars { font-size: .73rem }
@@ -238,6 +206,4 @@ footer img { max-width: 5.5rem }
 }
 @media (prefers-reduced-motion: no-preference) {
 	html { scroll-behavior: smooth }
-	.primary:hover svg, .text-link[download]:hover svg { transform: translateY(3px) rotate(90deg) }
-	.primary svg, .text-link svg { transition: transform .2s }
 }

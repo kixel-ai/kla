@@ -21,13 +21,9 @@ test *args:
 bench *args:
     python3 bench/state-matching/run.py {{ args }}
 
-# Assemble kla.kixel.me with the shared logo and a standalone copy of the Rust example.
+# Assemble kla.kixel.me and isolate the vector mascot from the shared logo.
 site:
-    rm -rf .tmp/kla-site
-    mkdir -p .tmp/kla-site
-    cp -R site/. .tmp/kla-site/
-    cp assets/kla.svg .tmp/kla-site/
-    sed '/^#\[cfg(test)\]$/,/^mod test;$/d' examples/window/main.rs > .tmp/kla-site/window.rs
+    python3 site/build.py
 
 # Publish the static site to its Cloudflare custom domain.
 deploy-site: site

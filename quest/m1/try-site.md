@@ -2,8 +2,8 @@
 
 ## Goal
 
-Give Rust developers a concrete example of a bug kla can find.
+Help Rust developers use their coding agent to check implicit invariants with kla.
 
 ## Waiting
 
-- Maintainer (action): Try the [duplicate ACK replay](https://kla.kixel.me/#example), apply the fix and download the example. Share the site with Rust developers once the walkthrough reads clearly.
+- Maintainer (action): Try the [agent prompt](https://kla.kixel.me/#prompt) on a Rust project and share the site once the results are useful.

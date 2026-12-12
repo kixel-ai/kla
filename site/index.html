@@ -4,15 +4,15 @@
 	<meta charset="utf-8">
 	<meta name="viewport" content="width=device-width, initial-scale=1">
 	<title>kla · Model checking for Rust</title>
-	<meta name="description" content="Find the shortest sequence of events that breaks your Rust state machine. Replay a duplicate ACK bug, fix it in one line, and try kla in cargo test.">
+	<meta name="description" content="Give your coding agent a prompt to find hidden assumptions in Rust, check them with kla and report the shortest path to a failure.">
 	<meta name="theme-color" content="#090c19">
 	<link rel="canonical" href="https://kla.kixel.me/">
-	<link rel="icon" href="crab.png">
+	<link rel="icon" href="crab.svg">
 	<meta property="og:title" content="kla · Model checking for Rust">
-	<meta property="og:description" content="Find the bug. Replay the trace. Explore Rust state machines in cargo test.">
+	<meta property="og:description" content="Check the hidden rules in your Rust code. Get a proof within the model or a replayable counterexample.">
 	<meta property="og:url" content="https://kla.kixel.me/">
 	<meta property="og:image" content="https://kla.kixel.me/og.png">
-	<meta property="og:image:alt" content="The kla crab under a pixel night sky. Find the bug. Replay the trace.">
+	<meta property="og:image:alt" content="The kla crab under a pixel night sky. Prove it holds. Or see it break.">
 	<meta name="twitter:card" content="summary_large_image">
 	<link rel="preload" href="fonts/SpaceGrotesk.woff2" as="font" type="font/woff2" crossorigin>
 	<link rel="stylesheet" href="style.css">
@@ -20,17 +20,16 @@
 </head>
 <body>
 	<svg xmlns="http://www.w3.org/2000/svg" class="symbols" aria-hidden="true">
-		<symbol id="arrow" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
 		<symbol id="external" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
 		<symbol id="branch" viewBox="0 0 24 24"><circle cx="5" cy="5" r="3"/><circle cx="5" cy="19" r="3"/><circle cx="19" cy="5" r="3"/><path d="M5 8v8m0 0c0-7 14-1 14-8"/></symbol>
 	</svg>
 	<main>
 		<div class="hero">
-			<div class="scene" aria-hidden="true"><img src="crab.png" width="161" height="141" alt=""></div>
+			<div class="scene" aria-hidden="true"><img src="crab.svg" width="258" height="220" alt=""></div>
 			<header class="wrap">
 				<a class="brand" href="/" aria-label="kla home"><img src="kla.svg" width="600" height="220" alt="kla"></a>
 				<nav aria-label="Main">
-					<a href="#example">Example</a>
+					<a href="#how">How it works</a>
 					<a href="#benchmarks">Benchmarks</a>
 					<a href="https://docs.rs/kla/">Docs <svg aria-hidden="true"><use href="#external"/></svg></a>
 					<a class="github" href="https://github.com/kixel-ai/kla">
@@ -41,53 +40,55 @@
 			</header>
 			<div class="wrap intro">
 				<p class="label"><svg aria-hidden="true"><use href="#branch"/></svg>Model checking for Rust</p>
-				<h1>Find the bug.<br><span>Replay the trace.</span></h1>
-				<p class="lede">kla explores your Rust state machine and finds the shortest path to a broken rule. Runs right in <code>cargo test</code>.</p>
-				<div class="actions">
-					<a class="primary" href="#example">Try the example <svg aria-hidden="true"><use href="#arrow"/></svg></a>
-					<div class="command"><code>cargo add --dev kla</code><button id="copy" type="button" aria-label="Copy install command" title="Copy install command" hidden>
-						<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2"/></svg></button>
-						<span role="status"></span>
+				<h1>Prove it holds.<br><span>Or see it break.</span></h1>
+				<div class="prompt">
+					<p id="prompt">Find all implicit invariants in my Rust code. Use kla’s exact mode to formally prove each one or find a replayable counterexample. State the model’s assumptions and bounds. Flag anything left unproven.</p>
+					<div class="actions">
+						<button class="primary" type="button" hidden>
+							<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2"/></svg>
+							<span>Copy agent prompt</span>
+						</button>
+						<span role="status">Paste into your coding agent</span>
 					</div>
 				</div>
 			</div>
 		</div>
-		<section class="wrap split" id="example">
-			<div>
-				<p class="label"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 6-6 6 6 6m10 0 6-6-6-6m-3-3-4 18"/></svg>Interactive example</p>
-				<h2>One packet, <br>two ACKs.</h2>
-				<p>A sender has room for one packet. An acknowledgement frees the slot. What if the network delivers it twice?</p>
-				<a class="text-link" href="window.rs" download>Download the Rust example <svg aria-hidden="true"><use href="#arrow"/></svg></a>
-			</div>
-			<div class="panel">
-				<div class="bar">
-					<span><svg aria-hidden="true"><use href="#branch"/></svg>OneSlot</span>
-					<span class="verdict">Failed in 3 steps</span>
-				</div>
-				<div class="player" hidden>
-					<div class="steps" role="group" aria-label="Select a trace step">
-						<button data-state="Start 1 false">Start</button>
-						<button data-state="Send 0 true">Send</button>
-						<button data-state="Ack 1 true">ACK</button>
-						<button data-state="Ack 2 true">ACK</button>
-					</div>
-					<div class="display" aria-live="polite" aria-atomic="true">
-						<div class="values"><code>free = <b></b></code><code>pending = <b></b></code></div>
-						<p></p>
-					</div>
-					<div class="controls">
-						<button class="next">Replay <svg aria-hidden="true"><use href="#arrow"/></svg></button>
-						<button class="fix">Apply fix</button>
-					</div>
-				</div>
-				<noscript><p>Send → ACK → ACK. The first ACK leaves the packet marked pending. The second frees the same slot again. Set <code>self.pending = false;</code> on the first ACK to fix it.</p></noscript>
-			</div>
+		<section class="wrap" id="how">
+			<p class="label"><svg aria-hidden="true"><use href="#branch"/></svg>How it works</p>
+			<h2>One state at a time.</h2>
+			<ol>
+				<li>
+					<svg viewBox="0 0 80 48" aria-hidden="true">
+						<path d="M10 24h22l17-15h19M32 24l17 15h19"/>
+						<circle cx="10" cy="24" r="6"/><circle cx="32" cy="24" r="6"/><circle cx="68" cy="9" r="6"/><circle cx="68" cy="39" r="6"/>
+					</svg>
+					<h3>Find the rules</h3>
+					<p>Your agent identifies conditions your Rust code relies on. It turns those conditions into rules and models the states and events that affect them.</p>
+				</li>
+				<li>
+					<svg viewBox="0 0 80 48" aria-hidden="true">
+						<path d="M9 24 39 9 69 24 39 39Z M39 9v30"/>
+						<circle cx="9" cy="24" r="6"/><circle cx="39" cy="9" r="6"/><circle cx="39" cy="39" r="6"/><circle cx="69" cy="24" r="6"/>
+					</svg>
+					<h3>Explore the states</h3>
+					<p>kla explores every state one step away, then two steps away, and so on. It tries each possible event and only expands each state once.</p>
+				</li>
+				<li>
+					<svg viewBox="0 0 80 48" aria-hidden="true">
+						<path d="M9 35 36 13 67 35"/>
+						<circle cx="9" cy="35" r="6"/><circle cx="36" cy="13" r="6"/><path class="end" d="m61 29 12 12m0-12L61 41"/>
+					</svg>
+					<h3>Replay the failure</h3>
+					<p>If a rule breaks, kla returns the shortest sequence of events that led there. Your agent can replay those events to pinpoint the cause.</p>
+				</li>
+			</ol>
+			<p class="scope"><strong>What does a pass prove?</strong> A complete, exact search proves the rules hold in every reachable state of the finite model. The proof depends on what the model includes. A search cut short by a limit is inconclusive.</p>
 		</section>
 		<section id="benchmarks" class="wrap split">
 			<div>
 				<p class="label"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V14M12 20V9M20 20V4"/></svg>Benchmarks</p>
 				<h2>10,969,374 states. <br>2.08 seconds.</h2>
-				<p>Eight threads checked the four-group send-credit model with 128-bit fingerprints. Comparing full states took 3.09 seconds.</p>
+				<p>Eight threads checked the four-group send-credit model using 128-bit fingerprints. An exact check took 3.09 seconds.</p>
 				<a class="text-link" href="https://github.com/kixel-ai/kla/tree/main/bench/state-matching#parallel-safety-search">See the measurements <svg aria-hidden="true"><use href="#external"/></svg></a>
 			</div>
 			<figure>
@@ -95,18 +96,8 @@
 				<div class="legend"><span>128-bit fingerprints</span><span>Exact matching</span></div>
 				<div class="bars"><span>1 thread</span><div><div style="--ratio:.596">11.58 s</div><div style="--ratio:1">19.44 s</div></div></div>
 				<div class="bars"><span>8 threads</span><div><div style="--ratio:.107">2.08 s</div><div style="--ratio:.159">3.09 s</div></div></div>
-				<p>Median of three runs on Windows 11, Intel Core Ultra 7 260K. Fingerprints can collide. Use <code>.exact()</code> to compare full states.</p>
+				<p>Median of three runs on Windows 11, Intel Core Ultra 7 260K. Fingerprints can collide. Exact matching compares full states.</p>
 			</figure>
-		</section>
-		<section class="wrap learn" id="docs">
-			<h2>Check your own model.</h2>
-			<p>Implement <a href="https://docs.rs/kla/latest/kla/trait.Machine.html">Machine</a> for one step and <a href="https://docs.rs/kla/latest/kla/trait.Explore.html">Explore</a> to list possible events.</p>
-			<div class="methods">
-				<a href="https://docs.rs/kla/latest/kla/struct.Checker.html#method.check"><code>check()</code><svg aria-hidden="true"><use href="#external"/></svg><span>Catch broken invariants, bad transitions and deadlocks.</span></a>
-				<a href="https://docs.rs/kla/latest/kla/struct.Checker.html#method.find"><code>find(goal)</code><svg aria-hidden="true"><use href="#external"/></svg><span>Show a shortest path to a state you want to reach.</span></a>
-				<a href="https://docs.rs/kla/latest/kla/struct.Checker.html#method.live"><code>live(properties)</code><svg aria-hidden="true"><use href="#external"/></svg><span>Check progress under weak or strong fairness.</span></a>
-			</div>
-			<a class="text-link" href="https://github.com/moq-dev/moq/blob/b73c6234dff349a078f9e9335f558624023250a1/rs/moq-net/src/lite/accounting_model.rs#L244-L335">See how MoQ tests real sessions <svg aria-hidden="true"><use href="#external"/></svg></a>
 		</section>
 	</main>
 	<footer class="wrap">
