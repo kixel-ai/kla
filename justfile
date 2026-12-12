@@ -27,7 +27,7 @@ site:
 
 # Publish the static site to its Cloudflare custom domain.
 deploy-site: site
-    nix shell nixpkgs#wrangler -c wrangler deploy
+    nix shell --inputs-from . nixpkgs#wrangler -c wrangler deploy
 
 # Apply formatters without changing program behavior.
 fix:

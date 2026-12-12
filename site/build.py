@@ -1,24 +1,26 @@
-"""Stage the public files for kla.kixel.me, sharing the README's vector logo."""
+"""Stage the public files for kla.kixel.me, using the vector logo in assets/kla.svg."""
 
 import shutil
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
-out = Path(".tmp/kla-site")
+site = Path(__file__).resolve().parent
+root = site.parent
+out = root / ".tmp/kla-site"
 if out.exists():
-    shutil.rmtree(out)
+	shutil.rmtree(out)
 out.mkdir(parents=True)
 
 # Only publish the assets we ship, even when the checkout has local files.
 for name in ("index.html", "site.js", "style.css", "night.png", "og.png"):
-    shutil.copyfile(Path("site") / name, out / name)
+	shutil.copyfile(site / name, out / name)
 (out / "fonts").mkdir()
 for family in ("JetBrainsMono", "SpaceGrotesk"):
-    for suffix in (".woff2", "-OFL.txt"):
-        name = Path("fonts") / (family + suffix)
-        shutil.copyfile(Path("site") / name, out / name)
+	for suffix in (".woff2", "-OFL.txt"):
+		name = Path("fonts") / (family + suffix)
+		shutil.copyfile(site / name, out / name)
 
-logo = Path("assets/kla.svg")
+logo = root / "assets/kla.svg"
 shutil.copyfile(logo, out / "kla.svg")
 
 # Draw only the crab from the lockup. The sticker outline stays on the wordmark.
@@ -28,7 +30,7 @@ ET.register_namespace("", svg)
 ET.register_namespace("xlink", xlink)
 defs = ET.parse(logo).find(f"{{{svg}}}defs")
 if defs is None or defs.find(".//*[@id='crab']") is None:
-    raise ValueError(f"Missing #crab in {logo}")
+	raise ValueError(f"Missing #crab in {logo}")
 icon = ET.Element(f"{{{svg}}}svg", width="258", height="220", viewBox="-5 -7 258 220")
 icon.append(defs)
 ET.SubElement(icon, f"{{{svg}}}use", {f"{{{xlink}}}href": "#crab"})

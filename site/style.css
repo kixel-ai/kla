@@ -32,7 +32,7 @@ a { text-decoration: none }
 button { padding: 0; border: none; background: none }
 :focus-visible { outline: 3px solid var(--mint); outline-offset: 5px }
 a:hover, button:hover { color: var(--mint) }
-[hidden] { display: none }
+button[hidden] { display: none }
 svg { width: 1.1em; height: 1.1em; flex: none }
 svg:not([fill]) { fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round }
 .symbols { display: none }
