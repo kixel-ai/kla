@@ -179,31 +179,9 @@ where
 			let (next, generated) = std::panic::catch_unwind(expand)?;
 			return Ok((vec![next], generated));
 		}
-		thread::scope(|scope| {
-			let handles: Vec<_> = (0..workers)
-				.map(|_| scope.spawn(|| self.expand(level, &cursor, grain, last)))
-				.collect();
-			let mut batches = Vec::with_capacity(workers);
-			let mut generated = 0;
-			let mut panic = None;
-			for handle in handles {
-				match handle.join() {
-					Ok((next, steps)) => {
-						batches.push(next);
-						generated += steps;
-					}
-					Err(payload) => {
-						panic.get_or_insert(payload);
-					}
-				}
-			}
-			// The thread's own panic rather than the scope's, so its message can reach the caller
-			// as a one-thread search's would.
-			match panic {
-				Some(payload) => Err(payload),
-				None => Ok((batches, generated)),
-			}
-		})
+		let expanded = spawn(workers, || self.expand(level, &cursor, grain, last))?;
+		let generated = expanded.iter().map(|(_, steps)| steps).sum();
+		Ok((expanded.into_iter().map(|(next, _)| next).collect(), generated))
 	}
 
 	/// Claim states of `level` `grain` at a time from `cursor` and expand them until none are
@@ -287,6 +265,29 @@ where
 		}
 		!((self.goal)(state, quiet) || self.rules && quiet && state.quiet().is_err())
 	}
+}
+
+/// Run `work` on `workers` threads at once, returning what each returned in the order they were
+/// spawned, or the first one's panic: the thread's own rather than the scope's, so its message
+/// can reach the caller as a one-thread search's would.
+pub(crate) fn spawn<T: Send>(workers: usize, work: impl Fn() -> T + Sync) -> Result<Vec<T>, Panic> {
+	thread::scope(|scope| {
+		let handles: Vec<_> = (0..workers).map(|_| scope.spawn(&work)).collect();
+		let mut results = Vec::with_capacity(workers);
+		let mut panic = None;
+		for handle in handles {
+			match handle.join() {
+				Ok(result) => results.push(result),
+				Err(payload) => {
+					panic.get_or_insert(payload);
+				}
+			}
+		}
+		match panic {
+			Some(payload) => Err(payload),
+			None => Ok(results),
+		}
+	})
 }
 
 /// Stops the pass if the thread holding it panics, so the other threads stop too rather than

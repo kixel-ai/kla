@@ -282,10 +282,14 @@ the rest is the same allocator contention, which mimalloc removes. A threaded `f
 `check` also replays past its verdict until every thread notices it, up to 68% more replays
 for `StartOutsideSpans` on eight threads, all within the level the verdict ends.
 
-**Memory grows by the replays each thread has in flight.** Peak heap rises from 70 to 252 KiB on
-the span check and from 61 to 335 KiB on the gap check at eight threads, as the replays alone
-rise to 288 and 314 KiB: each thread holds one replay's producers at a time. The histories
-kept to extend are the same as on one thread. The threaded checks peaked at 9.2 MiB resident or less.
+**Memory grows with the replays in flight.** In the fastest runs, peak heap rises from 70 to
+252 KiB on the span check and from 61 to 335 KiB on the gap check at eight threads, as the
+replays alone rise to 288 and 314 KiB: each thread holds one replay's producers at a time, and
+the histories kept to extend are the same as on one thread. Across all five runs the gap check's
+peak held between 316 and 335 KiB, but the span check's on eight threads ranged from 252 KiB to
+17.4 MiB, and 9.2 to 66 MiB resident, rising in the runs other load slowed. The span replays
+alone, without klaw, ranged from 288 KiB to 5.4 MiB on eight threads, while one thread's peak
+never moved.
 
 So the threaded search is worth it for a passing check of many histories, where replays
 dominate, and not for one that stops within a few milliseconds. It stays opt-in, and the

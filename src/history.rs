@@ -7,7 +7,7 @@ use std::ops::Range;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread;
 
-use crate::parallel::Halt;
+use crate::parallel::{self, Halt};
 use crate::{Disabled, Full, Safety, Stats};
 
 /// A model whose state is the events it accepted, checked by replaying each candidate history
@@ -142,10 +142,18 @@ where
 
 	/// Search on `n` threads, for the same verdict and history as on one.
 	///
-	/// Each level's histories are extended on every thread at once, then the next level's.
+	/// Each level's histories are extended on up to `n` threads at once, one for every few
+	/// histories, so a level of only a few stays on the caller's thread, then the next level's.
 	/// Each thread replays on its own and checks what it observed there, so the
 	/// [`Observation`](History::Observation) need not be `Send`, but the model must be `Sync`, its
-	/// events `Send + Sync`, and a [`find`](Histories::find) goal `Sync`. The level's verdicts
+	/// events `Send + Sync`, and a [`find`](Histories::find) goal `Sync`. Replays run on threads
+	/// the search starts, so they must not rely on the caller's thread-local state, such as an
+	/// entered async runtime.
+	///
+	/// Threads pay where replays dominate a long search. On MoQ's models, a passing check of
+	/// 100 ms took half as long on eight threads, for nearly four times the CPU, while two threads
+	/// and searches of a few milliseconds were slower than one thread: see
+	/// [the measurements](https://github.com/kixel-ai/klaw/blob/main/bench/history-baseline/README.md#on-several-threads). The level's verdicts
 	/// are combined in the order one thread would reach them, so a passing search reports the
 	/// same [`Stats`], and one that stops the same rule and history, as on one thread. A search
 	/// that stops may replay histories one thread would not have, past its verdict, but none
@@ -608,24 +616,7 @@ where
 	}
 	// Small claims balance the threads at the level's end and notice a verdict sooner.
 	let grain = (parents / (workers * 16)).clamp(1, 64);
-	thread::scope(|scope| {
-		let handles: Vec<_> = (0..workers).map(|_| scope.spawn(|| level.claim(grain))).collect();
-		let mut claims = Vec::with_capacity(workers);
-		let mut panic = None;
-		for handle in handles {
-			match handle.join() {
-				Ok(claimed) => claims.push(claimed),
-				Err(payload) => {
-					panic.get_or_insert(payload);
-				}
-			}
-		}
-		// The thread's own panic rather than the scope's, so its message reaches the caller.
-		if let Some(payload) = panic {
-			std::panic::resume_unwind(payload);
-		}
-		claims
-	})
+	parallel::spawn(workers, || level.claim(grain)).unwrap_or_else(|panic| std::panic::resume_unwind(panic))
 }
 
 #[cfg(test)]

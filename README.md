@@ -61,8 +61,9 @@ connection to check that the reader accounts for every group it’s owed.
   that affects behavior or the rules. The checker can merge paths with the same future.
 - **Replay histories.** Use this when live state is hard to copy or earlier events matter. Replay each
   sequence from a fresh start with [`klaw::history`](examples/history.rs), which stores no live
-  state and returns a shortest failing sequence. Add `.parallel()` for a `Sync` model to replay each
-  length on every core for the same result. In 0.4.0, which predates it, use the event list as the
+  state and returns a shortest failing sequence. For a passing check that runs long, `.parallel()`
+  replays each length on several cores for the same result, given a `Sync` model with
+  `Send + Sync` events; it slows short searches. In 0.4.0, which predates it, use the event list as the
   model state. A pass covers only sequences up to the length you chose.
 
 ### Check the result
