@@ -210,12 +210,21 @@ fn oracle(spec: &Spec, prop: Prop) -> Option<usize> {
 		if !fair || !connected || !breaks {
 			continue;
 		}
-		for &(start, depth) in &starts {
-			let dist = distances(spec, start, region);
-			if let Some(d) = nodes.iter().filter_map(|&s| dist[s as usize]).min() {
-				best = Some(best.map_or(depth + d, |b| b.min(depth + d)));
-			}
+		let mut stems: Vec<usize> = starts
+			.iter()
+			.filter_map(|&(start, depth)| {
+				let dist = distances(spec, start, region);
+				nodes.iter().filter_map(|&s| dist[s as usize]).min().map(|d| depth + d)
+			})
+			.collect();
+		// A trigger the behavior keeps visiting is never answered, however it got there.
+		if let Prop::LeadsTo(p, _) = prop
+			&& set & p != 0
+		{
+			let depth = distances(spec, 0, all);
+			stems.extend(nodes.iter().filter_map(|&s| depth[s as usize]));
 		}
+		best = stems.into_iter().chain(best).min();
 	}
 	best
 }
@@ -356,6 +365,18 @@ fn leads_to_reports_a_shortest_stem_to_the_trigger() {
 	// may stop at 3.
 	assert_eq!(run(&answered, Prop::LeadsTo(0b1111, 0b100)), None);
 	assert_eq!(run(&detour, Prop::LeadsTo(0b1111, 0b100)), Some((vec![1, 3], vec![])));
+}
+
+#[test]
+fn leads_to_finds_a_trigger_inside_the_cycle() {
+	// Repeating the ring from 0 visits the trigger 1 forever, unanswered, with no stem;
+	// reaching 1 first takes a step.
+	let ring = walk(2, &[(0, 1, W), (1, 0, W)]);
+	assert_eq!(run(&ring, Prop::LeadsTo(0b10, 0)), Some((vec![], vec![1, 0])));
+	// Two steps reach either the dead end 2 through the trigger 1, or the ring of 4 and the
+	// trigger 5; on a tie the stem passes the trigger, so the cycle needs nothing more.
+	let fork = walk(6, &[(0, 1, W), (1, 2, W), (0, 3, W), (3, 4, W), (4, 5, W), (5, 4, W)]);
+	assert_eq!(run(&fork, Prop::LeadsTo(0b100010, 0)), Some((vec![1, 2], vec![])));
 }
 
 #[test]
