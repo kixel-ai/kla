@@ -8,7 +8,7 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/kixel-ai/kla"
 keywords = ["model-checking", "state-machine", "verification", "tla"]
 categories = ["development-tools::testing"]
-include = ["/Cargo.toml", "/LICENSE-APACHE", "/LICENSE-MIT", "/README.md", "/src", "/tests"]
+include = ["/Cargo.toml", "/LICENSE-APACHE", "/LICENSE-MIT", "/README.md", "/assets/kla.svg", "/src", "/tests"]
 
 [workspace]
 resolver = "3"

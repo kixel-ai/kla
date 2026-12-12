@@ -139,11 +139,12 @@ Without a fairness promise, a behavior may stay in one state forever.
 ## Performance
 
 On the four-group send-credit benchmark, kla checked **10,969,374 states** in **2.08 seconds** with eight threads.
-Keeping full states for exact matching took **3.09 seconds**. Both are medians of three safety runs on an Intel Core Ultra 7 260K.
+Keeping full states for exact matching took **3.09 seconds**. Both are medians of three safety runs on Windows 11
+with an Intel Core Ultra 7 260K. The TLC and Stateright comparisons below used a separate Linux host.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://github.com/kixel-ai/kla/raw/HEAD/assets/charts/scaling-dark.svg">
-  <img src="assets/charts/scaling-light.svg" alt="Eight threads checked 5.26 million states per second with fingerprints and 3.55 million with exact matching." width="100%">
+  <img src="https://github.com/kixel-ai/kla/raw/HEAD/assets/charts/scaling-light.svg" alt="Eight threads checked 5.26 million states per second with fingerprints and 3.55 million with exact matching." width="100%">
 </picture>
 
 Use `.parallel()` for multi-core search or [`.canonical(key)`](https://docs.rs/kla/latest/kla/struct.Checker.html#method.canonical)
