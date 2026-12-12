@@ -7,8 +7,8 @@ use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use kla::{Disabled, Explore, Machine};
-use kla_history_baseline::{
+use klaw::{Disabled, Explore, Machine};
+use klaw_history_baseline::{
 	Case, Counters, Model, SEARCHES, Search, Tree, Variant, Verdict, Visit, cases, gaps_replayed, run, search,
 	spans_replayed,
 };
@@ -272,7 +272,7 @@ impl<M: Model> Model for Recorded<M> {
 	}
 }
 
-/// Check `root` with kla, recording it, and return what it saw beside the stats.
+/// Check `root` with klaw, recording it, and return what it saw beside the stats.
 fn recorded<M: Model>(root: M, exact: bool, mutation: Option<Mutation<M::Event>>) -> (Verdict, Log) {
 	let log = Arc::new(Mutex::new(Log::default()));
 	let root = Recorded {
@@ -317,7 +317,7 @@ impl Visit for Compare<'_> {
 			"a tree has one way into each history"
 		);
 		if let Some(diff) = log.diff(self.want) {
-			panic!("kla's check differs from the enumeration:\n{diff}");
+			panic!("klaw's check differs from the enumeration:\n{diff}");
 		}
 	}
 }

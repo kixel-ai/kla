@@ -2,12 +2,12 @@
 # runs advisories against the live RustSec database.
 
 [advisories]
-# Unmaintained crates fail only when kla depends on them directly.
+# Unmaintained crates fail only when klaw depends on them directly.
 unmaintained = "workspace"
 yanked = "deny"
 
 [licenses]
-# Licenses compatible with kla's MIT OR Apache-2.0.
+# Licenses compatible with klaw's MIT OR Apache-2.0.
 allow = ["Apache-2.0", "MIT"]
 confidence-threshold = 0.9
 

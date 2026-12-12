@@ -1,4 +1,4 @@
-// Appended by kla's history baseline (bench/history-baseline/run.py), with `MODEL` naming the model.
+// Appended by klaw's history baseline (bench/history-baseline/run.py), with `MODEL` naming the model.
 
 use std::hash::Hasher;
 use std::sync::atomic::{AtomicU64, Ordering};

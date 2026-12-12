@@ -9,7 +9,7 @@
 //! before the property holds. The channels live on the heap, as a production machine's queues
 //! do, so cloning a state allocates.
 
-use kla::{Disabled, Explore, Fair, Machine};
+use klaw::{Disabled, Explore, Fair, Machine};
 
 /// How many messages the sender cycles through.
 const DATA: u8 = 3;
@@ -190,7 +190,7 @@ impl<const N: usize, const C: usize> Fair for Abp<N, C> {
 
 /// The first link's receiver keeps advancing: each time it waits for the first message, it
 /// gets it.
-pub fn progress<const N: usize, const C: usize>() -> kla::Property<Abp<N, C>> {
+pub fn progress<const N: usize, const C: usize>() -> klaw::Property<Abp<N, C>> {
 	let expect = |s: &Abp<N, C>| s.links[0].expect;
-	kla::Property::leads_to("Progress", move |s| expect(s) == 0, move |s| expect(s) == 1)
+	klaw::Property::leads_to("Progress", move |s| expect(s) == 0, move |s| expect(s) == 1)
 }

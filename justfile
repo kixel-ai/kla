@@ -21,13 +21,17 @@ test *args:
 bench *args:
     python3 bench/state-matching/run.py {{ args }}
 
-# Assemble kla.kixel.me and isolate the vector mascot from the shared logo.
+# Assemble klaw.kixel.me and isolate the vector mascot from the shared logo.
 site:
     python3 site/build.py
 
 # Publish the static site to its Cloudflare custom domain.
 deploy-site: site
     nix shell --inputs-from . nixpkgs#wrangler -c wrangler deploy
+
+# Redirect the old domain only after the new site is live.
+deploy-redirect:
+    nix shell --inputs-from . nixpkgs#wrangler -c wrangler deploy --config wrangler-redirect.jsonc
 
 # Apply formatters without changing program behavior.
 fix:

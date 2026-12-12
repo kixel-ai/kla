@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the workloads against this checkout's kla and measure one search per process."""
+"""Build the workloads against this checkout's klaw and measure one search per process."""
 
 import argparse
 import csv
@@ -45,9 +45,9 @@ def add_spans(work, runner):
 	model = moq / "src" / "model"
 	spans = (model / "spans_model.rs").read_text(encoding="utf-8")
 	spans, _ = spans.split("/// Every history of four calls", 1)
-	spans = spans.replace("use kio::model::{self, Disabled, Explore, Machine};", "use kla::{Disabled, Explore, Machine};")
+	spans = spans.replace("use kio::model::{self, Disabled, Explore, Machine};", "use klaw::{Disabled, Explore, Machine};")
 	spans = spans.replace("struct Spans {", "pub struct Spans {")
-	# A bounded history stops once full, which kla otherwise reports as a deadlock.
+	# A bounded history stops once full, which klaw otherwise reports as a deadlock.
 	explore = "impl Explore for Spans {\n"
 	if spans.count(explore) != 1:
 		raise ValueError("spans_model.rs: expected one Explore impl to accept quiet states")
@@ -58,7 +58,7 @@ def add_spans(work, runner):
 		"track::Info::timed()", "track::Info::default().with_timescale(crate::Timescale::MILLI).with_max_age(None)",
 	)
 	(model / "matching_spans.rs").write_text(spans + """
-impl kla::Fair for Spans {
+impl klaw::Fair for Spans {
 	type Class = ();
 
 	fn fairness(&self, _: &Self::Event) -> Option<()> {
@@ -79,8 +79,10 @@ impl kla::Fair for Spans {
 		'#[cfg(feature = "async")]\n\tpub(crate) fn create_group(',
 	), encoding="utf-8")
 	manifest = moq / "Cargo.toml"
-	manifest.write_text(manifest.read_text(encoding="utf-8").replace(
-		"[dependencies]\n", f'[dependencies]\nkla = {{ path = {json.dumps(str(ROOT))} }}\n', 1,
+	# The snapshot sits inside klaw's workspace. Inherit rust-version and dependencies from MoQ.
+	text = manifest.read_text(encoding="utf-8").replace("[package]\n", '[package]\nworkspace = "../.."\n', 1)
+	manifest.write_text(text.replace(
+		"[dependencies]\n", f'[dependencies]\nklaw = {{ path = {json.dumps(str(ROOT))} }}\n', 1,
 	), encoding="utf-8")
 
 
@@ -95,7 +97,7 @@ def prepare(work):
 		path = runner / "src" / name
 		path.parent.mkdir(parents=True, exist_ok=True)
 		with urlopen(f"{source}/{name}") as response:
-			source_text = response.read().replace(b"kio::model", b"kla")
+			source_text = response.read().replace(b"kio::model", b"klaw")
 		if name == "send_credit/world.rs":
 			# The pinned model predates the step rule's event and outputs.
 			old = b"fn transition(&self, next: &Self)"
@@ -106,9 +108,9 @@ def prepare(work):
 	for name in ("main.rs", "abp.rs"):
 		shutil.copyfile(HERE / name, runner / "src" / name)
 	(runner / "Cargo.toml").write_text(
-		'[package]\nname = "kla-state-matching"\nversion = "0.0.0"\n'
+		'[package]\nname = "klaw-state-matching"\nversion = "0.0.0"\n'
 		'edition = "2024"\npublish = false\n\n[dependencies]\n'
-		f'kla = {{ path = {json.dumps(str(ROOT))} }}\n'
+		f'klaw = {{ path = {json.dumps(str(ROOT))} }}\n'
 		f'moq-net = {{ path = "../moq-{MOQ}/rs/moq-net", features = ["async"] }}\n\n'
 		"[target.'cfg(windows)'.dependencies]\n"
 		'windows-sys = { version = "=0.61.2", features = ["Win32_System_ProcessStatus", "Win32_System_Threading"] }\n'
@@ -144,10 +146,10 @@ def main():
 			parser.error(f"unknown checker {checker}")
 	if sys.platform not in ("linux", "win32"):
 		parser.error("peak RSS measurement is supported on Linux and Windows")
-	work = ROOT / ".tmp" / "kla-state-matching"
+	work = ROOT / ".tmp" / "klaw-state-matching"
 	runner = prepare(work)
 	command("cargo", "build", "--release", "--target-dir", work / "target", cwd=runner)
-	name = "kla-state-matching.exe" if os.name == "nt" else "kla-state-matching"
+	name = "klaw-state-matching.exe" if os.name == "nt" else "klaw-state-matching"
 	binary = work / "target" / "release" / name
 	writer = csv.writer(sys.stdout, lineterminator="\n")
 	writer.writerow((

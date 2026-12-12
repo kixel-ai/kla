@@ -1,4 +1,4 @@
-"""Stage the public files for kla.kixel.me, using the vector logo in assets/kla.svg."""
+"""Stage the public files for klaw.kixel.me, using the vector logo in assets/klaw.svg."""
 
 import shutil
 from pathlib import Path
@@ -6,7 +6,7 @@ from xml.etree import ElementTree as ET
 
 site = Path(__file__).resolve().parent
 root = site.parent
-out = root / ".tmp/kla-site"
+out = root / ".tmp/klaw-site"
 if out.exists():
 	shutil.rmtree(out)
 out.mkdir(parents=True)
@@ -20,8 +20,8 @@ for family in ("JetBrainsMono", "SpaceGrotesk"):
 		name = Path("fonts") / (family + suffix)
 		shutil.copyfile(site / name, out / name)
 
-logo = root / "assets/kla.svg"
-shutil.copyfile(logo, out / "kla.svg")
+logo = root / "assets/klaw.svg"
+shutil.copyfile(logo, out / "klaw.svg")
 
 # Draw only the crab from the lockup. The sticker outline stays on the wordmark.
 svg = "http://www.w3.org/2000/svg"

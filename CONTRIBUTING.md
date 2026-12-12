@@ -25,6 +25,6 @@ The admin bypass of `main`'s rulesets is for emergencies.
 
 # Releases
 
-`release.yml` publishes `kla` to crates.io on each push to `main` (or manual dispatch on `main`) whenever `Cargo.toml` holds a version crates.io lacks.
+`release.yml` publishes `klaw` to crates.io on each push to `main` (or manual dispatch on `main`) whenever `Cargo.toml` holds a version crates.io lacks.
 Packaging runs in an unprivileged job before publishing so build scripts never run beside the OIDC token.
 crates.io trusts only `.github/workflows/release.yml` in the `crates-io` environment, which only `main` may deploy to.

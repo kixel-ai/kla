@@ -108,7 +108,7 @@ impl<M: Fair> Checker<M> {
 	/// would take 2^32 steps or more.
 	///
 	/// ```
-	/// use kla::{Disabled, Explore, Fair, Machine, Property};
+	/// use klaw::{Disabled, Explore, Fair, Machine, Property};
 	///
 	/// /// A sender retrying until the peer acknowledges, over a link that may drop each try.
 	/// #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -174,10 +174,10 @@ impl<M: Fair> Checker<M> {
 	///
 	/// let acked = || [Property::eventually("Acked", |l: &Link| l.acked)];
 	/// let link = |strong| Link { sent: false, acked: false, strong };
-	/// kla::checker(link(true)).live(&acked()).unwrap();
+	/// klaw::checker(link(true)).live(&acked()).unwrap();
 	///
 	/// // A weakly fair ack is enabled only every other step of send, drop, send, drop, ...
-	/// let Err(kla::Error::Violation(violation)) = kla::checker(link(false)).live(&acked()) else {
+	/// let Err(klaw::Error::Violation(violation)) = klaw::checker(link(false)).live(&acked()) else {
 	///     panic!("expected a broken property");
 	/// };
 	/// assert_eq!(violation.rule, "Acked");

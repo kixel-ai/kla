@@ -1,4 +1,4 @@
-//! Safety verdicts checked against every small graph, independently of kla's search: a plain
+//! Safety verdicts checked against every small graph, independently of klaw's search: a plain
 //! breadth-first walk of each graph's edge list orders its nodes, and the verdict, trace length,
 //! first excluded step, and counts each search mode must report follow from that order alone.
 
@@ -413,7 +413,7 @@ impl fmt::Debug for Got {
 }
 
 /// Walk `trace` along the graph, checking each step is an edge out of the node it is at and
-/// that kla's replay reaches the same nodes with the edges' outputs; the node reached and the
+/// that klaw's replay reaches the same nodes with the edges' outputs; the node reached and the
 /// last edge taken.
 fn walk(graph: &Graph, trace: &Trace<Walk>) -> (u8, Option<usize>) {
 	assert_eq!(trace.init.at, 0);

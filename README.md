@@ -1,55 +1,50 @@
-<h1 align="center">
-  <a href="https://kla.kixel.me/"><img src="assets/kla.svg" alt="kla" width="380"></a>
-</h1>
-
 <p align="center">
-  <strong>Prove it holds. Or see it break.</strong><br>
-  Model checking for Rust
+  <a href="https://klaw.kixel.me/"><img src="https://klaw.kixel.me/og.png" width="100%" alt="klaw · Model checking for Rust. Prove it holds. Or see it break."></a>
 </p>
 
 <p align="center">
-  <a href="https://kla.kixel.me/">Website</a> ·
-  <a href="https://docs.rs/kla/">Docs</a> ·
-  <a href="https://crates.io/crates/kla">crates.io</a>
+  <a href="https://klaw.kixel.me/">klaw.kixel.me</a> ·
+  <a href="https://docs.rs/klaw/">Docs</a> ·
+  <a href="https://crates.io/crates/klaw">crates.io</a>
 </p>
+
+## Agent prompt
+
+```text
+Find all implicit invariants in my Rust code. Use klaw to check my
+production code directly. Choose state exploration or bounded history
+replay for each rule. Formally prove it within the model or give me a
+replayable counterexample. Report assumptions, bounds and gaps.
+```
 
 ## Catch bugs your tests miss
 
 Some bugs only show up when events happen in just the wrong order.
-With kla, you don’t have to guess which order that is.
+With klaw, you don’t have to guess which order that is.
 
-- **Cover more cases.** Describe what must always be true. kla can check that rule
+- **Cover more cases.** Describe what must always be true. klaw can check that rule
   across millions of cases in your model without a separate test for each one.
 - **Check the Rust you ship.** Your agent builds a model that calls your production
   functions directly. Change a function and the next run checks the updated code.
 - **Reproduce rare bugs.** Get the shortest sequence of events that breaks a rule.
   Replay it to see what went wrong and verify your fix.
 
-## Agent prompt
-
-```text
-Find all implicit invariants in my Rust code. Build finite models that
-call my production code directly. Use kla to formally prove each invariant
-within those models or find a replayable counterexample. Report assumptions,
-bounds and anything left unproven.
-```
-
 ## 100x faster than TLC, same results
 
 Both checkers passed MoQ’s SendCreditStreams safety check and counted **296,373 distinct states**.
-kla used **under 0.5%** of TLC’s peak memory.
+klaw used **under 0.5%** of TLC’s peak memory.
 
 | Checker | Time | Peak memory |
 | :--- | ---: | ---: |
-| **kla** | **0.159 s** | **15.3 MiB** |
+| **klaw** | **0.159 s** | **15.3 MiB** |
 | TLC | 16.293 s | 3.34 GiB |
 
-Medians of three single-worker safety checks on Linux. kla 0.4.0 timed the in-process search with
-128-bit fingerprints. Timing for TLC 1.7.4, the TLA+ model checker, includes JVM startup. Memory is peak RSS.
+<sub>Medians of three single-worker safety checks on Linux. klaw 0.4.0 (then named kla) timed the in-process search with
+128-bit fingerprints. Timing for TLC 1.7.4, the TLA+ model checker, includes JVM startup. Memory is peak RSS.</sub>
 
 [See the measurements](bench/compare/README.md#methodology) · [Raw results](bench/compare/results.csv)
 
-## How MoQ uses kla
+## How MoQ uses klaw
 
 [Media over QUIC](https://github.com/moq-dev/moq) checks [subscription changes][ranges] against the
 same Rust functions it ships. Its [session tests][session] replay short event histories on a fresh
@@ -58,6 +53,27 @@ connection to check that the reader accounts for every group it’s owed.
 [ranges]: https://github.com/moq-dev/moq/blob/c0dfa0d0d4f64f553494a65218b3a376cc679d05/rs/moq-net/src/lite/bounds_tests.rs
 [session]: https://github.com/moq-dev/moq/blob/c0dfa0d0d4f64f553494a65218b3a376cc679d05/rs/moq-net/src/lite/accounting_model.rs
 
-## License
+## For agents
+
+### Choose a model
+
+- **Explore states.** Use this when a snapshot tells you what can happen next. Include every field
+  that affects behavior or the rules. The checker can merge paths with the same future.
+- **Replay histories.** Use this when live state is hard to copy or earlier events matter. Replay each
+  sequence from a fresh start. In 0.4.0, use the event list as the model state. Report the maximum
+  length you checked.
+
+### Check the result
+
+- **Check progress.** Use liveness on the state graph for promises that something eventually happens.
+  State which actions the environment must let run and why.
+- **Find a witness.** Confirm that the model can reach the condition each rule depends on.
+  Replay failures against production code.
+- **Report the limits.** For a proof, compare full states. If you use fingerprints, state the
+  no-collision assumption. A search that hits a resource limit before it finishes is inconclusive.
+
+---
+
+<a href="https://klaw.kixel.me/"><img src="assets/klaw.svg" alt="klaw" width="120"></a>
 
 Licensed under either [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.
