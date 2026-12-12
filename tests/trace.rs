@@ -126,4 +126,13 @@ fn long_trace_formats_its_ends() {
 	assert!(text.contains("   outputs: [200]\n"), "{text}");
 	// The header, the initial state, 64 steps of three lines each, and the elision.
 	assert_eq!(text.lines().count(), 1 + 1 + 64 * 3 + 1);
+
+	// `Display` shows the same text, so `?` into a boxed error reports the elided trace.
+	assert_eq!(error.to_string(), text);
+	let Error::Exceeded(exceeded) = error else {
+		panic!("expected the bound exceeded");
+	};
+	assert_eq!(exceeded.to_string(), text);
+	let boxed: Box<dyn std::error::Error> = Box::new(exceeded);
+	assert_eq!(boxed.to_string(), text);
 }
