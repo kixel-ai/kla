@@ -1,7 +1,8 @@
 # Comparing kla against TLC and Stateright
 
-This benchmark runs `kla 0.4.0`, `stateright 0.31.0`, and `TLC 1.7.4` on identical state graphs and
-asserts that every tool visits the exact same number of distinct states.
+This benchmark compares `kla 0.4.0`, `stateright 0.31.0`, and `TLC 1.7.4`.
+The harness checks each run against the expected number of distinct states.
+Matching counts alone cannot establish that two graphs have the same states and transitions.
 
 ## Workloads
 
@@ -34,6 +35,11 @@ asserts that every tool visits the exact same number of distinct states.
 
 ## Results (medians of 3 runs)
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../../assets/charts/vs-stateright-dark.svg">
+  <img src="../../assets/charts/vs-stateright-light.svg" alt="Single-thread safety throughput and memory per state for kla and Stateright across three models" width="100%">
+</picture>
+
 ### SendCreditLive (`41,622` distinct states)
 
 | Tool | Check | Threads | Time (s) | States/s | Peak RSS | Bytes/state |
@@ -51,6 +57,11 @@ asserts that every tool visits the exact same number of distinct states.
 | `TLC` 1.7.4 | Liveness (`WF`) | 8 | 4.232 | 9,835 | 3,329.5 MB | 83,879.8 |
 
 ### SendCreditStreams (`296,373` distinct states)
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../../assets/charts/vs-tlc-dark.svg">
+  <img src="../../assets/charts/vs-tlc-light.svg" alt="Throughput and peak memory for kla and TLC on SendCreditStreams" width="100%">
+</picture>
 
 | Tool | Check | Threads | Time (s) | States/s | Peak RSS | Bytes/state |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |

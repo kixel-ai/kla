@@ -139,9 +139,9 @@ def make_vs_tlc(compare, t):
 
 	parts = [
 		f'<text x="24" y="34" font-family="{FONT}" font-size="17" font-weight="700" fill="{t["text"]}">'
-		f"kla vs. TLC 1.7.4 on SendCreditStreams (296,373 identical states)</text>",
+		f"kla vs. TLC 1.7.4 on SendCreditStreams (296,373 distinct states)</text>",
 		f'<text x="24" y="54" font-family="{FONT}" font-size="12" fill="{t["muted"]}">'
-		f"Same state graph, verified state-for-state. Linear scales, medians of 3 runs (Intel Core Ultra 7 270K Plus).</text>",
+		f"Matching state counts. TLC includes JVM startup. Medians of 3 runs (Intel Core Ultra 7 270K Plus).</text>",
 		# Legend
 		f'<rect x="742" y="21" width="12" height="12" rx="3" fill="{t["kla"]}"/>',
 		f'<text x="760" y="31" font-family="{FONT}" font-size="12" font-weight="600" fill="{t["text"]}">kla 0.4</text>',
@@ -410,9 +410,24 @@ def make_scaling(parallel, t):
 	# Right KPI cards
 	kx, kw = 656, 244
 	kpis = [
-		("5.26M states/s", "8-thread peak throughput", f"10.97M states in {s128[-1]['sec']:.2f}s (5.6x)", t["kla"]),
-		("43.5 B / state", "128-bit peak RSS at 8T", "39–44 B/state incl. frontier & runtime", t["kla_soft"]),
-		("6.3x speedup", "Exact Eq mode on 8T", f"3.55M states/s in {sexact[-1]['sec']:.2f}s (109 B/st)", t["exact"]),
+		(
+			f"{s128[-1]['sps'] / 1e6:.2f}M states/s",
+			"8-thread throughput",
+			f"10.97M states in {s128[-1]['sec']:.2f}s ({s128[0]['sec'] / s128[-1]['sec']:.1f}x)",
+			t["kla"],
+		),
+		(
+			f"{s128[-1]['bps']:.1f} B / state",
+			"128-bit peak RSS at 8T",
+			"Includes the frontier and runtime",
+			t["kla_soft"],
+		),
+		(
+			f"{sexact[0]['sec'] / sexact[-1]['sec']:.1f}x speedup",
+			"Exact Eq mode on 8T",
+			f"{sexact[-1]['sps'] / 1e6:.2f}M states/s in {sexact[-1]['sec']:.2f}s ({sexact[-1]['bps']:.0f} B/st)",
+			t["exact"],
+		),
 	]
 	for idx, (big, title, sub, accent) in enumerate(kpis):
 		ky = 72 + idx * 81

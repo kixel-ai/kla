@@ -1,161 +1,158 @@
-<div align="center">
+<h1 align="center">
+  <img src="assets/kla.svg" alt="kla" width="380">
+</h1>
 
-# kla
+<p align="center">
+  <strong>Exhaustive model checking for Rust state machines.</strong><br>
+  Find the shortest sequence of events that breaks a safety rule.
+</p>
 
-### Model check your Rust. Not a separate TLA+ spec.
+<p align="center">
+  <a href="https://crates.io/crates/kla"><img src="https://img.shields.io/crates/v/kla.svg" alt="crates.io"></a>
+  <a href="https://docs.rs/kla"><img src="https://docs.rs/kla/badge.svg" alt="API docs"></a>
+</p>
 
-**Exhaustive safety + TLA+ liveness (`WF` / `SF`) for pure Rust state machines.**  
-**100×–220× faster than TLC · ~40 B/state · 2 dependencies · zero macros**
+## One packet, two ACKs
 
-[![crates.io](https://img.shields.io/crates/v/kla.svg)](https://crates.io/crates/kla)
-[![docs.rs](https://docs.rs/kla/badge.svg)](https://docs.rs/kla)
-[![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
+A sender has room for one packet in flight. An acknowledgement (ACK) frees the slot.
+What happens if the network delivers the ACK twice?
+
+```text
+OneSlot broken after 3 steps:
+0: Tx { free: 1, pending: false }
+1: Send
+   Tx { free: 0, pending: true }
+2: Ack
+   Tx { free: 1, pending: true }
+3: Ack
+   Tx { free: 2, pending: true }
+```
+
+Step 2 gives it away. The slot is free, but the sender still thinks a packet is pending.
+A second ACK gives it a slot it never had.
+
+## Try it
+
+Implement [`Machine`](https://docs.rs/kla/latest/kla/trait.Machine.html) for one deterministic step and
+[`Explore`](https://docs.rs/kla/latest/kla/trait.Explore.html) to list possible events.
+kla searches breadth-first from the initial state. It runs inside `cargo test` with two dependencies and no config files.
 
 ```sh
 cargo add --dev kla
 ```
 
-</div>
+<details>
+<summary><strong>Reproduce the duplicate ACK and fix it in one line</strong></summary>
 
----
-
-TLA+ specs drift the day you merge your next PR. Random fuzzers miss rare interleavings. **`kla` exhaustively checks every reachable state of the actual Rust code production runs**, returning the shortest counterexample trace for safety bugs and minimal lasso cycles for liveness bugs.
-
-- **Zero spec drift:** check any `Clone + Eq + Hash` Rust struct with `Vec`, `BTreeMap`, or production types as-is.
-- **Full TLA+ liveness & fairness:** `<>P`, `<>[]P`, `[](P => <>Q)`, and `<>[][A]_vars` under weak (`WF`) and strong (`SF`) fairness.
-- **Built for 10M+ states:** 128-bit fingerprints (`~10⁻²³` collision risk at 100M states), parentless BFS (~40 B/state), multi-core sharded search, and symmetry reduction.
-- **Tiny footprint:** two dependencies (`hashbrown`, `siphasher`), no proc-macros, no JVM, no config files.
-
----
-
-## Benchmarks
-
-Every chart below compares tools on **identical state graphs with verified state-for-state parity** (reproducible scripts and raw CSVs in [bench/compare](bench/compare/README.md) and [bench/state-matching](bench/state-matching/README.md)).
-
-### 100×–220× faster and ~200× less RAM than TLC
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://github.com/kixel-ai/kla/raw/HEAD/assets/charts/vs-tlc-dark.svg">
-    <img src="https://github.com/kixel-ai/kla/raw/HEAD/assets/charts/vs-tlc-light.svg" alt="kla vs TLC 1.7.4 throughput and peak memory" width="100%">
-  </picture>
-</p>
-
-On `SendCreditLive` (41,622 states), `kla` finishes safety in **20 ms** (vs. TLC's 3.23 s, **161× faster**) and weak-fairness liveness in **30 ms / 7.9 MB** (vs. TLC's 8.62 s / 3.3 GB, **287× faster and 421× less RAM**).
-
-### Half the memory of Stateright, with 128-bit fingerprints and real liveness
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://github.com/kixel-ai/kla/raw/HEAD/assets/charts/vs-stateright-dark.svg">
-    <img src="https://github.com/kixel-ai/kla/raw/HEAD/assets/charts/vs-stateright-light.svg" alt="kla vs Stateright 0.31.0 throughput and peak memory per state" width="100%">
-  </picture>
-</p>
-
-### 5.26M states/sec across cores at 43.5 bytes/state
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://github.com/kixel-ai/kla/raw/HEAD/assets/charts/scaling-dark.svg">
-    <img src="https://github.com/kixel-ai/kla/raw/HEAD/assets/charts/scaling-light.svg" alt="kla multi-core scaling on 10.97M states" width="100%">
-  </picture>
-</p>
-
-With `.canonical(|s| key)` symmetry reduction, interchangeable peers collapse before expansion (e.g., **295** visited states vs. **1,333** on a 3-subscriber relay).
-
----
-
-## See it in 30 lines
-
-Implement `Machine` on your state and `Explore` to list environment events. `kla` finds the shortest trace to any broken invariant, transition rule, or deadlock:
+Save this as `tests/window.rs` and run `cargo test --test window`. The test should fail with the trace above.
 
 ```rust
 use kla::{Disabled, Explore, Machine};
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-struct Counter { n: u8, cap: u8 }
+#[derive(Clone, Debug, Eq, PartialEq, Hash)]
+struct Tx {
+    free: u8,
+    pending: bool,
+}
 
 #[derive(Clone, Debug)]
-enum Event { Inc, Reset }
+enum Event { Send, Ack }
 
-impl Machine for Counter {
-	type Event = Event;
-	type Output = ();
+impl Machine for Tx {
+    type Event = Event;
+    type Output = ();
 
-	fn step(&mut self, event: Event, _: &mut Vec<()>) -> Result<(), Disabled> {
-		match event {
-			Event::Inc if self.n == self.cap => return Err(Disabled),
-			Event::Inc => self.n += 1,
-			Event::Reset => self.n = 0,
-		}
-		Ok(())
-	}
+    fn step(&mut self, event: Event, _: &mut Vec<()>) -> Result<(), Disabled> {
+        match event {
+            Event::Send if self.free > 0 => {
+                self.free -= 1;
+                self.pending = true;
+            }
+            Event::Ack if self.pending => {
+                self.free += 1;
+            }
+            _ => return Err(Disabled),
+        }
+        Ok(())
+    }
 
-	fn invariant(&self) -> Result<(), &'static str> {
-		if self.n > 3 { Err("AtMostThree") } else { Ok(()) }
-	}
+    fn invariant(&self) -> Result<(), &'static str> {
+        if self.free > 1 { Err("OneSlot") } else { Ok(()) }
+    }
 }
 
-impl Explore for Counter {
-	fn events(&self, out: &mut Vec<Event>) {
-		out.extend([Event::Inc, Event::Reset]);
-	}
+impl Explore for Tx {
+    fn events(&self, out: &mut Vec<Event>) {
+        out.extend([Event::Send, Event::Ack]);
+    }
 }
 
-fn main() {
-	// Passes exhaustively across all 4 reachable states.
-	let stats = kla::checker(Counter { n: 0, cap: 3 }).check().unwrap();
-	assert_eq!(stats.distinct, 4);
-
-	// Fails with the exact 4-step shortest counterexample.
-	let kla::Error::Violation(v) = kla::checker(Counter { n: 0, cap: 5 }).check().unwrap_err() else { panic!() };
-	assert_eq!(v.rule, "AtMostThree");
-	assert_eq!(v.trace.events.len(), 4);
+#[test]
+fn one_slot() {
+    let start = Tx { free: 1, pending: false };
+    kla::checker(start).exact().check().unwrap();
 }
 ```
 
-### Scale up or verify liveness
+Add **`self.pending = false;`** just after `self.free += 1;` and run it again.
+Now only two states are reachable, even after arbitrarily many send/ack rounds.
+The rule checks slot capacity. To check that an ACK belongs to the right packet, include packet IDs in the model.
 
-```rust
-// Parallel safety search + symmetry reduction + memory/depth guardrails
-let stats = kla::checker(init)
-	.canonical(|s| s.normalized_peers())
-	.parallel()
-	.max_states(5_000_000)
-	.check()?;
+</details>
 
-// Witness search: prove the model actually reaches recovery / completion
-let witness = kla::checker(init).find(|s, quiet| quiet && s.done)?;
+## What can you check?
 
-// TLA+ temporal liveness under weak (WF) and strong (SF) fairness
-let stats = kla::checker(init).live(&[
-	Property::eventually("Delivered", |s| s.acked),
-	Property::leads_to("Progress", |s| s.waiting, |s| s.advanced),
-])?;
-```
+| Search | Result |
+| --- | --- |
+| [`check()`](https://docs.rs/kla/latest/kla/struct.Checker.html#method.check) | Coverage statistics or a shortest trace to a broken invariant, transition rule, or deadlock. |
+| [`find(goal)`](https://docs.rs/kla/latest/kla/struct.Checker.html#method.find) | A shortest witness to a reachable goal, or `None` after a complete search. Ignores safety rules. |
+| [`live(properties)`](https://docs.rs/kla/latest/kla/struct.Checker.html#method.live) | Checks safety, then temporal properties such as “every request gets a reply.” A failure can show a path into a repeating cycle. |
 
-Invalid combinations (like `.parallel().live(...)` or `.canonical(...).live(...)`) are rejected at **compile time**. Need zero collision risk? Add `.exact()` to match by `Eq`. Full API and worked examples live on [docs.rs/kla](https://docs.rs/kla).
+[Replay a trace](https://docs.rs/kla/latest/kla/struct.Trace.html#method.replay) to inspect each event, state, and output.
+For liveness, [weak and strong fairness](https://docs.rs/kla/latest/kla/trait.Fair.html) let you state what the environment
+promises. Weak fairness covers actions that stay enabled. Strong fairness also covers actions that keep becoming enabled.
+Without a fairness promise, a behavior may stay in one state forever.
 
----
+## How MoQ uses kla
 
-## How kla stacks up
+[Media over QUIC](https://github.com/moq-dev/moq) uses kla in `moq-net` tests in two ways.
 
-| | `kla` | TLC (TLA+) | Stateright |
-| --- | :---: | :---: | :---: |
-| Checks production Rust directly | ✅ | ❌ | ✅ |
-| 128-bit fingerprints (or exact `Eq`) | ✅ | 64-bit | 64-bit |
-| Shortest traces with O(1)-state replay | ✅ | ✅ | ✅ |
-| Deadlock detection by default | ✅ | ✅ | Manual |
-| Cycle-aware liveness + lasso traces | ✅ | ✅ | ❌ |
-| Weak & strong fairness (`WF` / `SF`) | ✅ | ✅ | ❌ |
-| Multi-core BFS & symmetry reduction | ✅ | ✅ | ✅ |
-| Zero macros, 2 dependencies | ✅ | JVM | 15+ crates |
+- **Step the production code.** The [subscription model][ranges] tries up to four edits, with delivery between edits.
+  It checks that combining pending edits gives the same ranges as applying them one at a time.
+- **Replay a history.** The [session model][session] tries up to three events against a fresh publisher and subscriber
+  over an in-memory transport with simulated time. It checks that the reader accounts for every group it is owed.
+  The event list is the state, so the live session never needs to implement `Clone` or `Hash`.
 
----
+[ranges]: https://github.com/moq-dev/moq/blob/c0dfa0d0d4f64f553494a65218b3a376cc679d05/rs/moq-net/src/lite/bounds_tests.rs
+[session]: https://github.com/moq-dev/moq/blob/c0dfa0d0d4f64f553494a65218b3a376cc679d05/rs/moq-net/src/lite/accounting_model.rs
 
-## Used in production
+## What a pass means
 
-`kla` powers protocol verification in [MoQ](https://github.com/moq-dev/moq), checking credit accounting, stream scheduling, and bounded group histories directly on the Rust state machines that run in production.
+- **Bound the model.** Offer every relevant event in a deterministic order and keep the reachable state space finite.
+  A refused event (`Disabled`) must leave state and outputs unchanged. If no event is enabled, kla reports a deadlock
+  unless [`quiet()`](https://docs.rs/kla/latest/kla/trait.Explore.html#method.quiet) accepts the state.
+- **Choose how to compare states.** By default kla uses 128-bit fingerprints. Collisions can hide states, especially
+  if a custom `Hash` omits fields. Use `.exact()` to keep each state and compare by `Eq`.
+- **Distinguish a limit from a pass.** If `.max_states(n)` or `.max_depth(d)` cuts a search short,
+  `Exceeded` includes a trace past the bound. It gives no verdict.
+
+## Performance
+
+On the four-group send-credit benchmark, kla checked **10,969,374 states** in **2.08 seconds** with eight threads.
+Keeping full states for exact matching took **3.09 seconds**. Both are medians of three safety runs on Windows 11
+with an Intel Core Ultra 7 260K. The TLC and Stateright comparisons below used a separate Linux host.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://github.com/kixel-ai/kla/raw/HEAD/assets/charts/scaling-dark.svg">
+  <img src="https://github.com/kixel-ai/kla/raw/HEAD/assets/charts/scaling-light.svg" alt="Eight threads checked 5.26 million states per second with fingerprints and 3.55 million with exact matching." width="100%">
+</picture>
+
+Use `.parallel()` for multi-core search or [`.canonical(key)`](https://docs.rs/kla/latest/kla/struct.Checker.html#method.canonical)
+to merge interchangeable states. Both work with `check` and `find`. Liveness runs on one thread without symmetry reduction.
+
+[Scaling and memory measurements](bench/state-matching/README.md#parallel-safety-search) ·
+[Comparisons with TLC and Stateright](bench/compare/README.md) ·
+[Raw timings](bench/state-matching/parallel.csv)
 
 ## License
 
