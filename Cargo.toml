@@ -9,7 +9,7 @@ homepage = "https://klaw.kixel.me"
 repository = "https://github.com/kixel-ai/klaw"
 keywords = ["model-checking", "state-machine", "verification", "tla"]
 categories = ["development-tools::testing"]
-include = ["/Cargo.toml", "/LICENSE-APACHE", "/LICENSE-MIT", "/README.md", "/assets/klaw.svg", "/src", "/tests"]
+include = ["/Cargo.toml", "/LICENSE-APACHE", "/LICENSE-MIT", "/README.md", "/assets/klaw.svg", "/examples", "/src", "/tests"]
 
 [workspace]
 resolver = "3"

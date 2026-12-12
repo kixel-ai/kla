@@ -952,7 +952,7 @@ fn find_witnesses_a_broken_rule_and_goes_past_it() {
 	assert_eq!((unreached.stats.distinct, unreached.stats.depth), (6, 5));
 	assert_eq!(
 		unreached.to_string(),
-		"no history reaches the goal: checked 6 histories of up to 5 events"
+		"no history reaches the goal: checked 6 histories, the longest of 5 events"
 	);
 
 	let broken = history(Counter { limit: 2 }, 5).check().unwrap_err();

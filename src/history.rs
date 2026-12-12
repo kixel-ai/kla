@@ -18,7 +18,7 @@ use crate::{Disabled, Stats};
 /// deterministic: it replays each history once and never checks a second replay agrees.
 pub trait History {
 	/// What the environment offers. The search compares a history's offers to evaluate equal
-	/// ones once, and clones them to build histories.
+	/// ones once, and clones them to build histories, so equal events must replay alike.
 	type Event: Clone + Eq + fmt::Debug;
 	/// What a replay observed, read by the [invariant](History::invariant) and a
 	/// [`find`](Histories::find) goal, then dropped: it need not be `Clone`, `Eq`, or `Hash`.
@@ -120,7 +120,7 @@ impl<H: History> Histories<H> {
 	///
 	/// Of the shortest, a broken invariant comes before a deadlock, then the first in the order
 	/// histories are offered. [`Stats::distinct`] counts the histories checked, the empty one
-	/// included, and [`Stats::queue`] the most kept at once to extend.
+	/// included, and [`Stats::queue`] the widest level kept to extend.
 	///
 	/// # Panics
 	///
@@ -190,7 +190,7 @@ impl fmt::Display for Unreached {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		write!(
 			f,
-			"no history reaches the goal: checked {} histories of up to {} events",
+			"no history reaches the goal: checked {} histories, the longest of {} events",
 			self.stats.distinct, self.stats.depth
 		)
 	}

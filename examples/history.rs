@@ -65,7 +65,7 @@ impl History for Channel {
 		Ok(seen)
 	}
 
-	/// The channel delivers in order, losing and inventing nothing.
+	/// What was received is a prefix of what was sent: in order, with nothing invented.
 	fn invariant(&self, seen: &Seen) -> Result<(), &'static str> {
 		if seen.sent.starts_with(&seen.received) {
 			Ok(())
