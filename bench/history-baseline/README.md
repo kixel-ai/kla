@@ -196,6 +196,109 @@ The history search stops the same way, offering 256 calls after the broken rule.
 calls it replayed, so it neither searches again nor replays a trace: 463 replays in all, half
 the retained variant's 930.
 
+## On several threads
+
+klaw's history search runs on one thread. [kixel-ai/klaw#17](https://github.com/kixel-ai/klaw/pull/17)
+built a threaded search, `Histories::threads`, and measured it here. It extended each level's
+histories on several threads, each replaying on its own, and combined their verdicts in the
+order one thread reaches them, so it returned the same verdict and history. It did not land:
+MoQ runs these checks inside `cargo test`, which already keeps the cores busy, so trading
+about 3.7 times the CPU for half the wall time of a 100 ms check is likely a net loss there.
+Serial wins for now; [a follow-up](/quest/m1/history-parallel.md) revisits it once a check runs
+long.
+
+The implementation, its differential tests, and this harness's threaded cases are preserved at
+`b71d0c0`, an ancestor of that PR's final head (`refs/pull/17/head`), which reruns everything below (see [Reproduce](#reproduce)). Each
+search ran on 1, 2, 4 and 8 threads, `-t2` to `-t8`, beside two measures without klaw:
+`replay_spans_threads` and `replay_gaps_threads` replay the histories a passing check replays,
+split over that many threads claiming 16 at a time, and `spawn` starts and joins that many idle
+threads, as the search did once a level. Its compare.rs checked every threaded passing check
+against the enumeration, each threaded `find` and failing `check` returned the same calls, and
+no threaded search replayed a history twice.
+
+Each case ran five times with klaw at `7105b99`, the same search as `b71d0c0`, whose later
+commits only moved thread spawning into a shared helper and edited docs. [threads.csv](threads.csv)
+and [mimalloc.csv](mimalloc.csv) hold every run. Other agents' builds loaded the host, up to 50
+runnable processes on its 15 cores, slowing some runs up to six-fold. Load only adds time, so
+the tables take the fastest of five. The one-thread runs match [Results](#results) within 10%.
+
+| Search | Threads | ms | CPU ms | Peak heap KiB | Replays |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `spans` check | 1 | 99.9 | 101 | 70 | 20,473 |
+| `spans` check | 2 | 106.3 | 210 | 115 | 20,473 |
+| `spans` check | 4 | 68.6 | 268 | 166 | 20,473 |
+| `spans` check | 8 | 48.0 | 371 | 252 | 20,473 |
+| `spans` replays alone | 1 | 99.0 | 99 | 33 | 20,473 |
+| `spans` replays alone | 2 | 105.2 | 210 | 67 | 20,473 |
+| `spans` replays alone | 4 | 63.6 | 248 | 451 | 20,473 |
+| `spans` replays alone | 8 | 46.1 | 365 | 288 | 20,473 |
+| `gaps` check | 1 | 26.4 | 27 | 61 | 2,578 |
+| `gaps` check | 2 | 31.8 | 63 | 111 | 2,578 |
+| `gaps` check | 4 | 19.8 | 77 | 196 | 2,578 |
+| `gaps` check | 8 | 13.9 | 96 | 335 | 2,578 |
+| `gaps` replays alone | 1 | 27.3 | 27 | 54 | 2,578 |
+| `gaps` replays alone | 2 | 26.9 | 53 | 101 | 2,578 |
+| `gaps` replays alone | 4 | 16.7 | 66 | 181 | 2,578 |
+| `gaps` replays alone | 8 | 13.0 | 103 | 314 | 2,578 |
+| `overlap` find `StartOutsideSpans` | 1 | 0.87 | 0.9 | 35 | 215 |
+| `overlap` find `StartOutsideSpans` | 2 | 1.45 | 2.7 | 66 | 215 |
+| `overlap` find `StartOutsideSpans` | 4 | 1.52 | 3.8 | 113 | 253 |
+| `overlap` find `StartOutsideSpans` | 8 | 1.93 | 8.6 | 179 | 253 to 361 |
+| `overlap` find `FramesBeforeSuccessor` | 1 | 0.87 | 0.9 | 35 | 207 |
+| `overlap` find `FramesBeforeSuccessor` | 2 | 1.35 | 2.4 | 65 | 207 |
+| `overlap` find `FramesBeforeSuccessor` | 4 | 1.25 | 2.8 | 111 | 207 to 218 |
+| `overlap` find `FramesBeforeSuccessor` | 8 | 1.45 | 5.2 | 174 | 218 to 250 |
+| `overlap` check, failing | 1 | 1.93 | 2.0 | 36 | 463 |
+| `overlap` check, failing | 2 | 2.86 | 5.5 | 70 | 463 |
+| `overlap` check, failing | 4 | 2.32 | 7.9 | 111 | 463 to 481 |
+| `overlap` check, failing | 8 | 2.46 | 11.6 | 186 | 463 to 498 |
+
+CPU is user time on every thread. Replays give the range over the five runs. Spawning and joining
+2, 4 and 8 threads took 0.02, 0.03 and 0.05 ms.
+
+**Eight threads halve the passing checks for nearly four times the CPU.** The span check takes
+48.0 ms on eight threads rather than 99.9, and the gap check 13.9 rather than 26.4: 2.1 and 1.9
+times as fast, for 3.7 and 3.6 times the CPU. Four threads save a quarter to a third of the
+time.
+
+**Two threads are slower than one.** The span check takes 106.3 ms on two and the gap check
+31.8, though each thread replays half the histories. The replays alone without klaw gain
+nothing on two threads either, 105.2 and 26.9 ms, so the loss is in the replays, not klaw's
+combining.
+
+**The allocator sets the limit, not klaw.** The threaded checks come within 4 and 7% of the
+replays alone on eight threads, and within 1 to 19% on two and four, where klaw also waits for
+each level's slowest thread. Each span replay allocates about 120 times. A macOS `sample` of
+eight threads replaying spans finds them in libmalloc's shared free lists,
+`xzm_xzone_free_to_freelist_chunk` and `xzm_xzone_malloc_tiny`, five to six times as often a
+replay as one thread, while their clock reads stay about as often. Built with mimalloc, which
+keeps a heap per thread, by `--mimalloc`:
+
+| Search | 1 thread | 2 | 4 | 8 |
+| --- | ---: | ---: | ---: | ---: |
+| `spans` check, ms | 85.8 | 60.4 | 46.1 | 30.8 |
+| `spans` replays alone, ms | 76.8 | 49.1 | 28.9 | 27.3 |
+| `gaps` check, ms | 24.7 | 11.7 | 6.2 | 5.8 |
+| `gaps` replays alone, ms | 21.3 | 11.7 | 8.0 | 4.4 |
+| `overlap` check, failing, ms | 1.44 | 1.09 | 0.87 | 0.88 |
+
+The gap check runs 4.2 times as fast on eight threads, two threads gain rather than lose, and
+the failing overlap check gains too. Even one thread's checks are 6 to 25% faster. MoQ's tests use the
+system allocator, so the first table is what they would see; the contention is inside MoQ's
+producers, which klaw cannot change.
+
+**Short searches lose.** The overlap searches take 1 to 2 ms on one thread and lose 0.4 to
+1.1 ms on several: spawning costs at most 0.05 ms for each of their three levels, and the rest
+is the same allocator contention, which mimalloc removes. A threaded `find` or failing `check`
+also replays past its verdict until every thread notices it, up to 68% more replays for
+`StartOutsideSpans` on eight threads, all within the level the verdict ends.
+
+**Memory grows with the replays in flight.** In the fastest runs, peak heap rises from 70 to
+252 KiB on the span check and from 61 to 335 KiB on the gap check at eight threads, as the
+replays alone rise to 288 and 314 KiB: each thread holds one replay's producers at a time. Under
+load, the span check's peak on eight threads reached 17.4 MiB, and the replays alone 5.4 MiB,
+while one thread's peak never moved.
+
 ## Reproduce
 
 From the repository root on Linux or macOS, with Nix for swole's runner:
@@ -209,4 +312,17 @@ The runner downloads MoQ at the pinned revision, builds the scratch crate into
 [expected.csv](expected.csv). It then runs `swole bench` from swole revision `123c9e7`, the
 first with Cargo 1.100's build directory layout, `--runs` times (default five; `0` skips
 timing), writing a row per benchmark and run. `--write-expected` records the listings again
-after an intended change.
+after an intended change. `--benchmarks` times only the benchmarks whose names a regex finds, and
+`--mimalloc` builds them with mimalloc as the global allocator.
+
+The threaded runs need `b71d0c0` from
+[kixel-ai/klaw#17](https://github.com/kixel-ai/klaw/pull/17), an ancestor of its final head,
+checked out beside this one:
+
+```sh
+git fetch origin pull/17/head
+git worktree add --detach .tmp/klaw-threads b71d0c017a65a26d5ba6aa552b55cdf1b3c35c00
+cd .tmp/klaw-threads
+quest gate nix develop --command python3 bench/history-baseline/run.py --benchmarks '::(replay_|spawn|search\[.*-history)' > bench/history-baseline/threads.csv
+quest gate nix develop --command python3 bench/history-baseline/run.py --mimalloc --benchmarks '::(replay_|search\[.*-history)' > bench/history-baseline/mimalloc.csv
+```
