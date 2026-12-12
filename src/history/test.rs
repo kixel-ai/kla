@@ -183,9 +183,7 @@ impl Oracle {
 		let mut last = sequences.clone();
 		for _ in 0..depth {
 			last = (last.iter())
-				.flat_map(|sequence: &Vec<u8>| {
-					(0..ALPHABET).map(move |event| [&sequence[..], &[event]].concat())
-				})
+				.flat_map(|sequence: &Vec<u8>| (0..ALPHABET).map(move |event| [&sequence[..], &[event]].concat()))
 				.collect();
 			sequences.extend(last.iter().cloned());
 		}
@@ -201,10 +199,11 @@ impl Oracle {
 		};
 		for sequence in &sequences {
 			// Every shorter prefix offers its next event and replays.
-			let reaches = (1..sequence.len()).all(|n| {
-				offered(&sequence[..n - 1], sequence[n - 1]) && model.replay(&sequence[..n]).is_ok()
-			});
-			let last_offered = sequence.split_last().is_none_or(|(&event, prefix)| offered(prefix, event));
+			let reaches = (1..sequence.len())
+				.all(|n| offered(&sequence[..n - 1], sequence[n - 1]) && model.replay(&sequence[..n]).is_ok());
+			let last_offered = sequence
+				.split_last()
+				.is_none_or(|(&event, prefix)| offered(prefix, event));
 			if !reaches || !last_offered {
 				continue;
 			}
@@ -306,13 +305,22 @@ impl Oracle {
 	/// histories, each once.
 	fn expect_coverage(&self, log: &Log) -> Result<(), String> {
 		let mut errors = Vec::new();
-		let accepted: BTreeSet<_> = (log.replays.iter()).filter(|(_, (_, ok))| *ok).map(|(h, _)| h).collect();
-		let refused: BTreeSet<_> = (log.replays.iter()).filter(|(_, (_, ok))| !*ok).map(|(h, _)| h).collect();
+		let accepted: BTreeSet<_> = (log.replays.iter())
+			.filter(|(_, (_, ok))| *ok)
+			.map(|(h, _)| h)
+			.collect();
+		let refused: BTreeSet<_> = (log.replays.iter())
+			.filter(|(_, (_, ok))| !*ok)
+			.map(|(h, _)| h)
+			.collect();
 		let missing: Vec<_> = (self.accepted.keys()).filter(|h| !accepted.contains(h)).collect();
 		let extra: Vec<_> = accepted.iter().filter(|h| !self.accepted.contains_key(**h)).collect();
 		let unrefused: Vec<_> = self.refused.iter().filter(|h| !refused.contains(h)).collect();
 		let wrongly: Vec<_> = refused.iter().filter(|h| !self.refused.contains(**h)).collect();
-		let twice: Vec<_> = (log.replays.iter()).filter(|(_, (n, _))| *n > 1).map(|(h, _)| h).collect();
+		let twice: Vec<_> = (log.replays.iter())
+			.filter(|(_, (n, _))| *n > 1)
+			.map(|(h, _)| h)
+			.collect();
 		for (what, list) in [
 			("missing", format!("{missing:?}")),
 			("extra", format!("{extra:?}")),
@@ -324,7 +332,11 @@ impl Oracle {
 				errors.push(format!("{what}: {list}"));
 			}
 		}
-		if errors.is_empty() { Ok(()) } else { Err(errors.join("; ")) }
+		if errors.is_empty() {
+			Ok(())
+		} else {
+			Err(errors.join("; "))
+		}
 	}
 }
 
@@ -477,13 +489,19 @@ fn graph_find<P: Probe>(model: P, depth: usize) -> Option<Vec<u8>> {
 fn check<P: Probe>(model: P, depth: usize) -> (Result<Stats, Broken<u8>>, Log) {
 	let (model, log) = Recorded::new(model);
 	let result = history(model, depth).check();
-	(result, Rc::try_unwrap(log).expect("the search dropped the model").into_inner())
+	(
+		result,
+		Rc::try_unwrap(log).expect("the search dropped the model").into_inner(),
+	)
 }
 
 fn find<P: Probe>(model: P, depth: usize) -> (Result<Vec<u8>, Exhausted>, Log) {
 	let (model, log) = Recorded::new(model);
 	let result = history(model, depth).find(|model, observation| model.goal(observation));
-	(result, Rc::try_unwrap(log).expect("the search dropped the model").into_inner())
+	(
+		result,
+		Rc::try_unwrap(log).expect("the search dropped the model").into_inner(),
+	)
 }
 
 const SEEDS: u64 = 1500;
@@ -544,7 +562,12 @@ fn verdicts_match_every_small_history() {
 				panic!("check: {error}\n{}", context());
 			}
 			let (graph, _) = graph_check(Tiny { seed }, depth, Variant::Exact);
-			assert_eq!(summary(&checked), summary(&graph), "the graph checker disagrees: {}", context());
+			assert_eq!(
+				summary(&checked),
+				summary(&graph),
+				"the graph checker disagrees: {}",
+				context()
+			);
 
 			let (found, log) = find(Tiny { seed }, depth);
 			tally(
@@ -564,7 +587,12 @@ fn verdicts_match_every_small_history() {
 				panic!("find: {error}\n{}", context());
 			}
 			assert_eq!(log.invariants, 0, "find checks no rules");
-			assert_eq!(found.ok(), graph_find(Tiny { seed }, depth), "the graph finder disagrees: {}", context());
+			assert_eq!(
+				found.ok(),
+				graph_find(Tiny { seed }, depth),
+				"the graph finder disagrees: {}",
+				context()
+			);
 		}
 	}
 	for kind in [
@@ -594,16 +622,20 @@ fn comparisons_catch_merged_and_rechecked_histories() {
 		for depth in 1..=3 {
 			let oracle = Oracle::new(&Tiny { seed }, depth);
 			let (result, log) = graph_check(Tiny { seed }, depth, Variant::Merge);
-			let caught = oracle.expect_check(&Tiny { seed }, &result).and_then(|()| match result {
-				Ok(_) => oracle.expect_coverage(&log.borrow()),
-				Err(_) => Ok(()),
-			});
+			let caught = oracle
+				.expect_check(&Tiny { seed }, &result)
+				.and_then(|()| match result {
+					Ok(_) => oracle.expect_coverage(&log.borrow()),
+					Err(_) => Ok(()),
+				});
 			merged += usize::from(caught.is_err());
 
 			let (result, log) = graph_check(Tiny { seed }, depth, Variant::Twice);
 			if result.is_ok() {
 				passes += 1;
-				let caught = oracle.expect_coverage(&log.borrow()).expect_err("a second replay is caught");
+				let caught = oracle
+					.expect_coverage(&log.borrow())
+					.expect_err("a second replay is caught");
 				assert!(caught.contains("replayed twice"), "{caught}");
 			}
 		}
@@ -614,7 +646,9 @@ fn comparisons_catch_merged_and_rechecked_histories() {
 	// The exact graph search replays an offer repeated under one history once each time.
 	let (result, log) = graph_check(Offers, 1, Variant::Exact);
 	assert!(result.is_ok());
-	let caught = Oracle::new(&Offers, 1).expect_coverage(&log.borrow()).expect_err("caught");
+	let caught = Oracle::new(&Offers, 1)
+		.expect_coverage(&log.borrow())
+		.expect_err("caught");
 	assert_eq!(caught, "replayed twice: [[0], [2]]");
 }
 
@@ -707,7 +741,10 @@ impl Probe for Offers {
 fn evaluates_a_repeated_offer_once_at_its_first_position() {
 	let (result, log) = check(Offers, 1);
 	let stats = result.unwrap();
-	assert_eq!((stats.distinct, stats.generated, stats.depth, stats.queue), (3, 2, 1, 1));
+	assert_eq!(
+		(stats.distinct, stats.generated, stats.depth, stats.queue),
+		(3, 2, 1, 1)
+	);
 	let replays: Vec<_> = log.replays.into_iter().collect();
 	assert_eq!(
 		replays,
@@ -785,7 +822,13 @@ impl Probe for Level {
 #[test]
 fn a_shorter_deadlock_later_in_the_level_wins() {
 	let (result, log) = check(Level { deadlock: true }, 2);
-	assert_eq!(result, Err(Broken { rule: "Deadlock", events: vec![2] }));
+	assert_eq!(
+		result,
+		Err(Broken {
+			rule: "Deadlock",
+			events: vec![2]
+		})
+	);
 	let replayed: Vec<_> = log.replays.keys().cloned().collect();
 	// Neither `[0, 6]` nor `[1, 7]` is replayed.
 	let want: [&[u8]; 8] = [&[], &[0], &[0, 5], &[1], &[1, 3], &[1, 4], &[2], &[2, 8]];
@@ -793,7 +836,13 @@ fn a_shorter_deadlock_later_in_the_level_wins() {
 	assert_eq!(graph_check(Level { deadlock: true }, 2, Variant::Exact).0, result);
 
 	let (result, log) = check(Level { deadlock: false }, 2);
-	assert_eq!(result, Err(Broken { rule: "Bad", events: vec![0, 5] }));
+	assert_eq!(
+		result,
+		Err(Broken {
+			rule: "Bad",
+			events: vec![0, 5]
+		})
+	);
 	assert_eq!(log.replays.len(), 8);
 	assert_eq!(graph_check(Level { deadlock: false }, 2, Variant::Exact).0, result);
 	// One event short of the broken rule, the search passes.
@@ -804,7 +853,10 @@ fn a_shorter_deadlock_later_in_the_level_wins() {
 fn checks_the_empty_history_at_depth_zero() {
 	let (result, log) = check(Offers, 0);
 	let stats = result.unwrap();
-	assert_eq!((stats.distinct, stats.generated, stats.depth, stats.queue), (1, 0, 0, 0));
+	assert_eq!(
+		(stats.distinct, stats.generated, stats.depth, stats.queue),
+		(1, 0, 0, 0)
+	);
 	assert_eq!(log.replays.len(), 1);
 	assert_eq!(history(Offers, 0).find(|_, ()| true), Ok(vec![]));
 
@@ -825,7 +877,13 @@ fn checks_the_empty_history_at_depth_zero() {
 			Err("Never")
 		}
 	}
-	assert_eq!(history(Broke, 0).check(), Err(Broken { rule: "Never", events: vec![] }));
+	assert_eq!(
+		history(Broke, 0).check(),
+		Err(Broken {
+			rule: "Never",
+			events: vec![]
+		})
+	);
 	let exhausted = history(Broke, 0).find(|_, ()| false).unwrap_err();
 	assert_eq!(exhausted.stats.distinct, 1);
 }
@@ -865,7 +923,11 @@ impl History for Counter {
 	}
 
 	fn invariant(&self, count: &usize) -> Result<(), &'static str> {
-		if *count > self.limit { Err("AtMostLimit") } else { Ok(()) }
+		if *count > self.limit {
+			Err("AtMostLimit")
+		} else {
+			Ok(())
+		}
 	}
 }
 
@@ -877,8 +939,16 @@ fn find_witnesses_a_broken_rule_and_goes_past_it() {
 		.find(|model, count| model.invariant(count) == Err("AtMostLimit"))
 		.unwrap();
 	assert_eq!(broken.len(), 3);
-	assert_eq!(history(Counter { limit: 2 }, 5).find(|_, count| *count == 5).unwrap().len(), 5);
-	let exhausted = history(Counter { limit: 2 }, 5).find(|_, count| *count == 6).unwrap_err();
+	assert_eq!(
+		history(Counter { limit: 2 }, 5)
+			.find(|_, count| *count == 5)
+			.unwrap()
+			.len(),
+		5
+	);
+	let exhausted = history(Counter { limit: 2 }, 5)
+		.find(|_, count| *count == 6)
+		.unwrap_err();
 	assert_eq!((exhausted.stats.distinct, exhausted.stats.depth), (6, 5));
 	assert_eq!(
 		exhausted.to_string(),

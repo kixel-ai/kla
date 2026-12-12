@@ -107,6 +107,7 @@ The rule checks slot capacity. To check that an ACK belongs to the right packet,
 | [`check()`](https://docs.rs/kla/latest/kla/struct.Checker.html#method.check) | Coverage statistics or a shortest trace to a broken invariant, transition rule, or deadlock. |
 | [`find(goal)`](https://docs.rs/kla/latest/kla/struct.Checker.html#method.find) | A shortest witness to a reachable goal, or `None` after a complete search. Ignores safety rules. |
 | [`live(properties)`](https://docs.rs/kla/latest/kla/struct.Checker.html#method.live) | Checks safety, then temporal properties such as “every request gets a reply.” A failure can show a path into a repeating cycle. |
+| [`history(model, depth)`](https://docs.rs/kla/latest/kla/fn.history.html) | Checks or finds over every event sequence up to a depth, each replayed once from scratch, for production code that cannot be cloned or hashed. Returns a shortest history. |
 
 [Replay a trace](https://docs.rs/kla/latest/kla/struct.Trace.html#method.replay) to inspect each event, state, and output.
 For liveness, [weak and strong fairness](https://docs.rs/kla/latest/kla/trait.Fair.html) let you state what the environment
@@ -122,6 +123,7 @@ Without a fairness promise, a behavior may stay in one state forever.
 - **Replay a history.** The [session model][session] tries up to three events against a fresh publisher and subscriber
   over an in-memory transport with simulated time. It checks that the reader accounts for every group it is owed.
   The event list is the state, so the live session never needs to implement `Clone` or `Hash`.
+  [`kla::history`](examples/history.rs) checks such a model directly, replaying each history once and matching nothing.
 
 [ranges]: https://github.com/moq-dev/moq/blob/c0dfa0d0d4f64f553494a65218b3a376cc679d05/rs/moq-net/src/lite/bounds_tests.rs
 [session]: https://github.com/moq-dev/moq/blob/c0dfa0d0d4f64f553494a65218b3a376cc679d05/rs/moq-net/src/lite/accounting_model.rs

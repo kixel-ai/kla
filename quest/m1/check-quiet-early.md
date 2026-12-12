@@ -14,4 +14,4 @@ Performance only. No public API or wire changes.
 
 ## Related
 
-- [Serial history search](/quest/m1/history/serial.md) - its child failures wait on shorter deadlocks in the same way.
+- [History search](/src/history.rs) - already stops a level's later histories after their first accepted event once a child breaks a rule.

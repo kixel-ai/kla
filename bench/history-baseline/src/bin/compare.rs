@@ -375,7 +375,11 @@ impl VisitHistory for CompareHistory<'_> {
 			panic!("expected a pass, got {verdict:?}");
 		};
 		assert_eq!(stats.distinct, self.want.histories.len(), "{stats:?}");
-		assert_eq!(log.invariants, self.want.histories.len(), "each history's rules checked once");
+		assert_eq!(
+			log.invariants,
+			self.want.histories.len(),
+			"each history's rules checked once"
+		);
 		// A complete search offered every call, so a history no accepted call extends is quiet:
 		// accepted at the depth, a deadlock short of it.
 		for (history, checked) in &mut log.histories {
@@ -506,7 +510,11 @@ impl VisitHistory for HistoryPhases {
 			panic!("expected a broken rule, got {verdict:?}");
 		};
 		let row = |phase: &str, c: Counters| format!("{phase}\t{}\t{}\t{}\n", c.attempts, c.accepted, c.replays);
-		[row("search, to the broken rule", broken - start), row("search, after it", end - broken)].concat()
+		[
+			row("search, to the broken rule", broken - start),
+			row("search, after it", end - broken),
+		]
+		.concat()
 	}
 }
 

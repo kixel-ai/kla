@@ -163,7 +163,13 @@ pub struct Broken<E> {
 
 impl<E: fmt::Debug> fmt::Display for Broken<E> {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		write!(f, "{} broken after {} events: {:?}", self.rule, self.events.len(), self.events)
+		write!(
+			f,
+			"{} broken after {} events: {:?}",
+			self.rule,
+			self.events.len(),
+			self.events
+		)
 	}
 }
 
@@ -207,11 +213,18 @@ struct Node<E> {
 
 /// Search every history of `model` up to `depth` events breadth first, checking the rules
 /// unless there is a `goal`, then for the first history whose observation it holds of.
-fn search<H: History>(model: &H, depth: usize, goal: Option<impl Fn(&H, &H::Observation) -> bool>) -> Outcome<H::Event> {
+fn search<H: History>(
+	model: &H,
+	depth: usize,
+	goal: Option<impl Fn(&H, &H::Observation) -> bool>,
+) -> Outcome<H::Event> {
 	// Checks one replayed history, which `path` holds, returning a verdict if it ends the search.
 	let judge = |path: &Vec<H::Event>, observation: &H::Observation| match &goal {
 		Some(goal) => goal(model, observation).then(|| Outcome::Found(path.clone())),
-		None => model.invariant(observation).err().map(|rule| Outcome::Broken(rule, path.clone())),
+		None => model
+			.invariant(observation)
+			.err()
+			.map(|rule| Outcome::Broken(rule, path.clone())),
 	};
 
 	let mut path = Vec::new();
