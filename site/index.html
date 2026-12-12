@@ -42,7 +42,7 @@
 				<p class="label"><svg aria-hidden="true"><use href="#branch"/></svg>Model checking for Rust</p>
 				<h1>Prove it holds.<br><span>Or see it break.</span></h1>
 				<div class="prompt">
-					<p id="prompt">Find all implicit invariants in my Rust code. Build finite models that call my production code directly. Use kla’s exact mode to formally prove each invariant or find a replayable counterexample. Report assumptions, bounds and anything left unproven.</p>
+					<p id="prompt">Find all implicit invariants in my Rust code. Build finite models that call my production code directly. Use kla to formally prove each invariant within those models or find a replayable counterexample. Report assumptions, bounds and anything left unproven.</p>
 					<div class="actions">
 						<button class="primary" type="button" hidden>
 							<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2"/></svg>
@@ -83,43 +83,25 @@
 					<p>kla checks states one step away, then two steps away, and so on. If a rule breaks, you get the shortest sequence of events that reproduces the failure.</p>
 				</li>
 			</ol>
-			<p class="scope"><strong>What does a pass prove?</strong> A complete, exact search proves the rules hold for every reachable state in the model. When behavior changes, review the rules, events and bounds. A search cut short by a limit is inconclusive.</p>
+			<p class="scope"><strong>What does a pass mean?</strong> kla tracks visited states with 128-bit fingerprints. Assuming no collisions, a complete search proves the rules hold for every reachable state in the model. A search cut short by a limit is inconclusive.</p>
 		</section>
 		<section id="benchmarks" class="wrap">
-			<p class="label"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V14M12 20V9M20 20V4"/></svg>TLA+ benchmark</p>
-			<h2>In exact mode, kla ran <span>51×</span> as fast as TLC.</h2>
-			<p class="intro-text">On one worker, kla checked MoQ’s SendCreditStreams model in <strong>0.320 seconds</strong>. TLC, the TLA+ model checker, took <strong>16.293 seconds</strong>. Both reached 296,373 states.</p>
-			<div class="comparison">
-				<figure>
-					<figcaption>1 worker <span>Speed relative to TLC</span></figcaption>
-					<div class="result" style="--speed:102.6"><span>kla · fingerprints</span>0.159 s <b>102.6×</b></div>
-					<div class="result" style="--speed:50.9"><span>kla · exact</span>0.320 s <b>50.9×</b></div>
-					<div class="result" style="--speed:1"><span>TLC</span>16.293 s <b>1×</b></div>
-				</figure>
-				<figure>
-					<figcaption>8 workers <span>Speed relative to TLC</span></figcaption>
-					<div class="result" style="--speed:90.7"><span>kla · fingerprints</span>0.058 s <b>90.7×</b></div>
-					<div class="result" style="--speed:48"><span>kla · exact</span>0.110 s <b>48.0×</b></div>
-					<div class="result" style="--speed:1"><span>TLC</span>5.254 s <b>1×</b></div>
-				</figure>
-			</div>
-			<p class="method">Median of three safety checks on Linux, Intel Core Ultra 7 270K Plus. kla 0.4.0 measures search time in process. TLC 1.7.4 includes JVM startup. Ratios use unrounded times.</p>
-			<a class="text-link" href="https://github.com/kixel-ai/kla/tree/main/bench/compare#methodology">Compare the runs <svg aria-hidden="true"><use href="#external"/></svg></a>
-		</section>
-		<section class="wrap split">
 			<div>
-				<p class="label"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V14M12 20V9M20 20V4"/></svg>Scaling up</p>
-				<h2>10,969,374 states. <br>2.08 seconds.</h2>
-				<p>Eight threads checked the four-group send-credit model using 128-bit fingerprints. An exact check took 3.09 seconds.</p>
-				<a class="text-link" href="https://github.com/kixel-ai/kla/tree/main/bench/state-matching#parallel-safety-search">See the measurements <svg aria-hidden="true"><use href="#external"/></svg></a>
+				<p class="label"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V14M12 20V9M20 20V4"/></svg>TLA+ benchmark</p>
+				<h2><span>100×</span> as fast as TLC.</h2>
+				<p>Both checkers counted <strong>296,373 distinct states</strong> on MoQ’s SendCreditStreams model. kla used <strong>under 0.5%</strong> of TLC’s peak memory.</p>
 			</div>
-			<figure>
-				<figcaption>Safety check <span>Elapsed time · lower is better</span></figcaption>
-				<div class="legend"><span>128-bit fingerprints</span><span>Exact matching</span></div>
-				<div class="bars"><span>1 thread</span><div><div style="--ratio:.596">11.58 s</div><div style="--ratio:1">19.44 s</div></div></div>
-				<div class="bars"><span>8 threads</span><div><div style="--ratio:.107">2.08 s</div><div style="--ratio:.159">3.09 s</div></div></div>
-				<p>Median of three runs on Windows 11, Intel Core Ultra 7 260K. Fingerprints can collide. Exact matching compares full states.</p>
-			</figure>
+			<table aria-label="Safety check on MoQ’s SendCreditStreams model">
+				<thead>
+					<tr><th scope="col">Checker</th><th scope="col">Time</th><th scope="col">Peak memory</th></tr>
+				</thead>
+				<tbody>
+					<tr><th scope="row">kla</th><td>0.159 s</td><td>15.3 MiB</td></tr>
+					<tr><th scope="row">TLC</th><td>16.293 s</td><td>3.34 GiB</td></tr>
+				</tbody>
+			</table>
+			<p class="method">Medians of three single-worker safety checks on Linux. kla 0.4.0 timed the in-process search with 128-bit fingerprints. Timing for TLC 1.7.4, the TLA+ model checker, includes JVM startup. Memory is peak RSS.</p>
+			<a class="text-link" href="https://github.com/kixel-ai/kla/tree/main/bench/compare#methodology">See the measurements <svg aria-hidden="true"><use href="#external"/></svg></a>
 		</section>
 	</main>
 	<footer class="wrap">

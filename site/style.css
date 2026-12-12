@@ -26,7 +26,7 @@
 }
 * { box-sizing: border-box }
 ::selection { background: #ffae71; color: var(--bg) }
-body, h1, h2, p, figure { margin: 0 }
+body, h1, h2, p { margin: 0 }
 button, a { color: inherit; font: inherit; cursor: pointer; transition: color .18s, background-color .18s, border-color .18s }
 a { text-decoration: none }
 button { padding: 0; border: none; background: none }
@@ -122,7 +122,6 @@ p { color: var(--dim); font-size: 1.14rem; text-wrap: pretty }
 .primary:hover { background: #ffab66; color: #150f19 }
 .actions > span { font-size: .9rem; color: var(--dim) }
 section { border-bottom: 1px solid var(--line); padding-block: 5.25rem }
-.split { display: grid; grid-template-columns: 40% 51%; gap: 9%; align-items: center }
 #how { padding-top: 3.25rem }
 h2 { font-size: clamp(2.3rem, 3.85vw, 3.45rem); line-height: 1.08; margin: .4em 0 }
 .text-link { gap: .55em; width: fit-content; color: var(--orange); margin-top: 1.3em; font-weight: 700 }
@@ -135,44 +134,14 @@ li p, .scope { font-size: 1.075rem }
 .scope { border-left: 2px solid var(--orange); padding-left: 1.3rem; max-width: 60rem }
 .intro-text { max-width: 48rem }
 strong { color: var(--text) }
-.comparison { display: grid; grid-template-columns: 1fr 1fr; gap: 6%; margin: 2.75rem 0 2rem }
-.result {
-	--bar: var(--orange);
-	display: grid;
-	grid-template-columns: 1fr auto 7ch;
-	gap: .6rem 1rem;
-	align-items: center;
-	text-align: right;
-	margin-top: 1.5rem;
-}
-.result span { font: 600 1.05rem Space, sans-serif; color: var(--text); text-align: left }
-.result b { color: var(--bar); font-size: 1.1em }
-.result::after {
-	content: "";
-	grid-column: 1 / -1;
-	height: .7rem;
-	border-radius: 2px;
-	background: linear-gradient(to right, var(--bar) calc(100% * var(--speed) / 102.6), var(--line) 0);
-}
-.result:nth-of-type(2) { --bar: var(--mint) }
-.result:last-child { --bar: var(--dim) }
-.method { font-size: 1rem; max-width: 56rem }
-figure { color: var(--dim); font-family: var(--mono); font-size: .86rem }
-figcaption, .legend, .legend span, .bars { display: flex; align-items: center }
-figcaption { color: var(--text); font: 700 1.3rem Space, sans-serif; justify-content: space-between }
-figcaption span { font-size: .95rem; font-weight: 500; color: var(--dim) }
-.legend { margin: 1.25rem 0 1.65rem; gap: 1.25rem; font: 500 .95rem Space, sans-serif }
-.legend span { gap: .45em }
-.legend span::before, .bars div div::before { content: ""; background: var(--orange); border-radius: 2px }
-.legend span::before { width: .75em; height: .75em }
-.legend span + span::before, .bars div div + div::before { background: var(--mint) }
-.bars { gap: 1em; margin: 1.1rem 0; color: var(--text) }
-.bars > span { width: 9ch; flex-shrink: 0; color: var(--dim) }
-.bars > div { flex: 1 }
-.bars div div { display: flex; align-items: center; gap: .85em; white-space: nowrap }
-.bars div div::before { width: calc((100% - 5.4em) * var(--ratio)); height: .8em }
-.bars div div + div { margin-top: .2rem }
-figure p { font: 500 .94rem/1.55 Space, sans-serif; margin-top: 1.6rem }
+#benchmarks { display: grid; grid-template-columns: 1fr 42%; column-gap: 9%; align-items: center }
+table { width: 100%; border-collapse: collapse; text-align: right; font-size: 1.1rem }
+th, td { padding: .8rem 0; border-bottom: 1px solid var(--line) }
+th:first-child { text-align: left }
+thead { color: var(--dim); font-size: .95rem }
+td { font-family: var(--mono) }
+tbody tr:first-child { color: var(--mint) }
+.method { grid-column: 1 / -1; margin-top: 2rem; max-width: 56rem; font-size: .95rem }
 footer { gap: 2rem; padding-block: 2rem; color: var(--dim) }
 footer .brand { margin-right: auto }
 footer img { max-width: 5.5rem }
@@ -180,7 +149,6 @@ footer img { max-width: 5.5rem }
 	.wrap { width: 88% }
 	.actions { font-size: .9rem; gap: .7em }
 	.scene { left: 52% }
-	.split { grid-template-columns: 41% 55%; gap: 4% }
 	.prompt { width: 53% }
 	ol { gap: 2.5rem }
 }
@@ -196,11 +164,9 @@ footer img { max-width: 5.5rem }
 	.intro .label, .actions { justify-content: center }
 	.prompt { width: min(100%, 34rem); margin: auto; text-align: left }
 	.actions { margin-top: 1.55rem }
-	.split { display: block }
-	.comparison { display: block; margin-top: 0 }
-	figure { margin-top: 2.3rem }
+	#benchmarks { display: block }
+	table { margin-top: 1.5rem }
 	section, #how { padding-block: 4rem }
-	h2 br { display: none }
 	ol { grid-template-columns: auto; gap: 2rem; margin: 2.5rem 0 }
 	li { display: grid; grid-template-columns: 4.6rem 1fr; gap: .5rem 1.35rem }
 	li p { grid-column: 2 }
@@ -224,11 +190,8 @@ footer img { max-width: 5.5rem }
 	h1 { font-size: clamp(2rem, 10.5vw, 3.7rem) }
 	section, #how { padding-block: 3.25rem }
 	h2 { font-size: clamp(2rem, 8.6vw, 2.6rem) }
-	.result { font-size: .79rem; column-gap: .5rem }
-	.result span { font-size: .94rem }
-	.legend { gap: 1rem; font-size: .82rem }
-	figcaption { align-items: start; flex-direction: column; gap: .5rem }
-	.bars { font-size: .73rem }
+	table { font-size: clamp(.8rem, 3.7vw, 1rem) }
+	thead { font-size: .85rem }
 	footer { gap: 1.1rem; font-size: .9rem }
 	footer img { max-width: 4.3rem }
 }
