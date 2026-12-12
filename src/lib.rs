@@ -100,6 +100,8 @@
 
 mod liveness;
 mod matching;
+#[cfg(test)]
+mod oracle;
 mod parallel;
 
 pub use liveness::{Fair, Property};
