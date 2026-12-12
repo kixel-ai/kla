@@ -7,4 +7,4 @@ Keep `kla` a fast, sound, zero-config exhaustive model checker for pure Rust sta
 ## Plan
 
 - **m0** holds urgent fixes, soundness bugs, and release blockers.
-- **m1** holds standing audits and follow-up improvements.
+- **m1** holds follow-up improvements.
