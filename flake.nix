@@ -1,5 +1,5 @@
 {
-  description = "kla: exhaustive, breadth-first model checker for pure Rust state machines";
+  description = "klaw: exhaustive, breadth-first model checker for pure Rust state machines";
 
   # Kixel Quest's binary cache, which quest.toml opts this repository into.
   nixConfig = {

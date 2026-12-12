@@ -5,7 +5,7 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
-use kla::{Disabled, Error, Explore, Machine};
+use klaw::{Disabled, Error, Explore, Machine};
 
 /// The system allocator, counting the bytes the calling thread holds and the most it held.
 struct Counting;
@@ -78,7 +78,7 @@ impl Explore for Log {
 
 /// The bytes a bounded check of the log holds at its peak, checking the trace it returns.
 fn bounded(depth: usize, by_states: bool) -> usize {
-	let checker = kla::checker(Log(Vec::new()));
+	let checker = klaw::checker(Log(Vec::new()));
 	let checker = if by_states {
 		checker.max_states(depth + 1)
 	} else {
@@ -112,7 +112,7 @@ fn bounded_check_holds_linear_memory() {
 /// A long trace formats only its first 16 and last 48 steps, naming how many it elides.
 #[test]
 fn long_trace_formats_its_ends() {
-	let Err(error) = kla::checker(Log(Vec::new())).max_depth(199).check() else {
+	let Err(error) = klaw::checker(Log(Vec::new())).max_depth(199).check() else {
 		panic!("expected the bound exceeded");
 	};
 	let text = format!("{error:?}");

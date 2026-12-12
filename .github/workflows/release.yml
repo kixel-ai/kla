@@ -1,6 +1,6 @@
 name: Release
 
-# Publishes kla to crates.io when main carries a version crates.io lacks.
+# Publishes klaw to crates.io when main carries a version crates.io lacks.
 # Packaging runs in an unprivileged job before publishing so build scripts never run beside
 # the OIDC token.
 on:
@@ -29,15 +29,15 @@ jobs:
       - id: plan
         run: |
           version=$(cargo metadata --no-deps --format-version 1 --locked |
-            jq -er '.packages[] | select(.name == "kla") | .version')
-          state=$(curl --fail --silent --show-error --header 'Cache-Control: no-cache' https://index.crates.io/3/k/kla |
+            jq -er '.packages[] | select(.name == "klaw") | .version')
+          state=$(curl --fail --silent --show-error --header 'Cache-Control: no-cache' https://index.crates.io/kl/aw/klaw |
             jq -ser --arg version "$version" '
-              if length == 0 or any(.[]; .name != "kla" or (.vers | type) != "string") then
-                error("invalid kla index")
+              if length == 0 or any(.[]; .name != "klaw" or (.vers | type) != "string") then
+                error("invalid klaw index")
               elif any(.[]; .vers == $version) then "published"
               else "new"
               end')
-          echo "kla $version: $state"
+          echo "klaw $version: $state"
           if [ "$state" = new ]; then
             echo "publish=true" >> "$GITHUB_OUTPUT"
           else
@@ -71,7 +71,7 @@ jobs:
           persist-credentials: false
       - id: auth
         uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
-      - name: Publish kla
+      - name: Publish klaw
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
         run: cargo publish --locked --no-verify

@@ -6,7 +6,7 @@ and [proven gaps](https://github.com/moq-dev/moq/blob/b73c6234dff349a078f9e9335f
 Each `step` replays the history plus one call through the real producers to see whether they
 accept it, and each `invariant` replays the history again to check the rules. This benchmark
 separates the cost of that second replay from the cost of storing and matching histories in
-kla's graph search, and records what every search must find, for the
+klaw's graph search, and records what every search must find, for the
 [history checker](/quest/m1/history/serial.md) to reproduce.
 
 ## Workloads
@@ -20,7 +20,7 @@ quiet rules, and the depths and options their MoQ tests check:
 | `gaps` | proven gaps, three deliveries over two keys | 1,954 | `check` passes |
 | `overlap` | group spans, three calls, with the span rules today's producers break | 948 | `find` each span rule's witness; `check` stops at the first broken rule |
 
-Each search runs in two variants, each with kla's default 128-bit fingerprints and with
+Each search runs in two variants, each with klaw's default 128-bit fingerprints and with
 `.exact()` matching, in the same event order:
 
 - **original**: the model as MoQ wrote it, replaying in both `step` and `invariant`.
@@ -29,8 +29,8 @@ Each search runs in two variants, each with kla's default 128-bit fingerprints a
   built. The full accepted history alone is its identity (`Eq` and `Hash`), since the verdict
   follows from it.
 
-[run.py](run.py) builds both variants into a scratch copy of MoQ in `.tmp/kla-history-baseline`
-against this checkout's kla, so MoQ stays out of kla's dependency tree and ordinary test runs. It
+[run.py](run.py) builds both variants into a scratch copy of MoQ in `.tmp/klaw-history-baseline`
+against this checkout's klaw, so MoQ stays out of klaw's dependency tree and ordinary test runs. It
 splits each model's `step` and `invariant` around the replay's observation and counts step
 attempts, accepted steps, and replays. The retained variant is [retained.rs](retained.rs),
 appended to each model's module.
@@ -38,7 +38,7 @@ appended to each model's module.
 ## What every search must find
 
 Outside timing, [compare.rs](src/bin/compare.rs) enumerates each tree depth first with no
-checker, then checks every kla run against that enumeration:
+checker, then checks every klaw run against that enumeration:
 
 - Each passing `check`, in both variants and both matchings, accepts exactly the enumerated
   histories, refuses exactly the enumerated extensions, reaches the same `invariant` and
@@ -70,7 +70,7 @@ It writes those agreements as listings, whose line counts and SHA-256 digests
 
 Medians of five [swole](https://github.com/kixel-ai/swole) runs, each timing every benchmark
 in its own process by wall clock, on an Apple M5 Pro under macOS 27.2 with Rust 1.100.1 and
-kla at `d2b574b`. Every run checked the listings above. See the individual runs in
+klaw at `d2b574b`. Every run checked the listings above. See the individual runs in
 [results.csv](results.csv). Step attempts, accepted steps, and replays are the same in every
 run, and match `counts.txt`.
 
@@ -90,13 +90,13 @@ run, and match `counts.txt`.
 | `overlap` check, failing | retained | 929 | 439 | 930 | 3.8 / 3.8 | 127 / 155 |
 
 "Replays alone" replays each history the retained check replays, in the same order, once and
-without kla. Peak heap is the most bytes allocated at once during a search; the whole process
+without klaw. Peak heap is the most bytes allocated at once during a search; the whole process
 peaked at 5.2 to 10.3 MiB resident, most of it the process itself.
 
 ## Where the work went
 
 **Replaying through MoQ's producers is the whole cost.** The span check's 20,473 replays alone
-take 92.8 ms of its 95.0 ms, and the gap check's 2,578 take 25.9 of 26.5 ms. kla's own work,
+take 92.8 ms of its 95.0 ms, and the gap check's 2,578 take 25.9 of 26.5 ms. klaw's own work,
 hashing, matching, queueing and storing about 10,000 histories, is within the spread of runs.
 Each replay costs about 4.5 µs for spans and 10.0 µs for gaps, which also subscribes and drains
 two readers, and allocates about 120 and 265 times.
@@ -163,7 +163,7 @@ quest gate nix develop --command python3 bench/history-baseline/run.py > bench/h
 ```
 
 The runner downloads MoQ at the pinned revision, builds the scratch crate into
-`.tmp/kla-history-baseline`, runs the comparison, and fails if any listing differs from
+`.tmp/klaw-history-baseline`, runs the comparison, and fails if any listing differs from
 [expected.csv](expected.csv). It then runs `swole bench` from swole revision `123c9e7`, the
 first with Cargo 1.100's build directory layout, `--runs` times (default five; `0` skips
 timing), writing a row per benchmark and run. `--write-expected` records the listings again

@@ -1,7 +1,7 @@
-# State matching in kla
+# State matching in klaw
 
-This benchmark compares kla's two ways to identify visited states on moq's models, running
-`kla::checker(init).check()` and `.live()` with and without `.exact()`. Both modes run the
+This benchmark compares klaw's two ways to identify visited states on moq's models, running
+`klaw::checker(init).check()` and `.live()` with and without `.exact()`. Both modes run the
 same breadth-first search, rules, and liveness analysis.
 
 | Mode | Search key | States kept after expansion |
@@ -31,7 +31,7 @@ destination and each replayed hop using the selected mode.
   cyclic, and its liveness property needs strong fairness: the receiver keeps advancing only
   because receiving is strongly fair, since losses can disable it infinitely often.
 
-kla's unit tests cover a model whose states 1 and 2 deliberately feed `Hash` the same input. Exact
+klaw's unit tests cover a model whose states 1 and 2 deliberately feed `Hash` the same input. Exact
 matching finds its safety violation and liveness cycle; fingerprint matching merges the two
 states and misses both.
 
@@ -69,7 +69,7 @@ moq workload graphs are acyclic. The alternating bit workload came later and is 
 
 At the scale of moq's 93.8 million-state SubscribeAccounting TLC run, independent uniform
 fingerprints give a probability of at least one collision of about 1.3 × 10⁻²³ with 128 bits,
-against about 1 in 4,200 with the 64 bits kla used before. Widening the fingerprint still
+against about 1 in 4,200 with the 64 bits klaw used before. Widening the fingerprint still
 merges unequal states with identical `Hash` input.
 
 ## Decision
@@ -102,7 +102,7 @@ does not.
 
 Load on the shared host made wall-clock comparisons unreliable, so the table counts millions of
 user-space instructions (`perf stat -e instructions:u`) for one 128-bit run of each binary, built
-against `main`'s kla and this one.
+against `main`'s klaw and this one.
 
 | Workload | Checker | Before | After |
 | --- | --- | ---: | ---: |
@@ -126,7 +126,7 @@ exact 3.12 to 3.23) and 6 to 11% on the smaller SendCreditStreams state (128-bit
 relatively more. A model whose refusal changes its state would otherwise pass in release builds
 with successors that don't exist.
 
-[`Machine::step`]: https://docs.rs/kla/latest/kla/trait.Machine.html#tymethod.step
+[`Machine::step`]: https://docs.rs/klaw/latest/klaw/trait.Machine.html#tymethod.step
 
 ## Parentless safety search
 
@@ -206,8 +206,8 @@ On Windows with the repository's pinned Rust toolchain and Python 3.12 or later,
 quest gate python bench/state-matching/run.py
 ```
 
-The runner builds one release binary against this checkout's kla, in
-`.tmp/kla-state-matching`, after pulling the pinned upstream models. It runs each sample in a
+The runner builds one release binary against this checkout's klaw, in
+`.tmp/klaw-state-matching`, after pulling the pinned upstream models. It runs each sample in a
 fresh process and rotates the leading mode across sequential repeats. `--case` selects an
 individual workload, `--runs` changes the repeat count, and `--checker` selects `check`, `live`,
 or `threads-N`, by default `check` and `live`.

@@ -1,10 +1,10 @@
-//! The workloads: MoQ's history models, as written and keeping `step`'s verdict, searched by kla.
+//! The workloads: MoQ's history models, as written and keeping `step`'s verdict, searched by klaw.
 
 use std::fmt;
 use std::hash::Hash;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use kla::{Explore, Stats};
+use klaw::{Explore, Stats};
 use moq_net::{gaps_model as gaps, spans_model as spans};
 
 /// A history model: a state is the calls it accepted, replayed through MoQ's real producers.
@@ -208,15 +208,15 @@ pub struct Outcome {
 /// Search from `root`, as a case does.
 pub fn search<M: Model>(root: M, search: Search, exact: bool) -> Verdict {
 	let checker = if exact {
-		kla::checker(root).exact()
+		klaw::checker(root).exact()
 	} else {
-		kla::checker(root)
+		klaw::checker(root)
 	};
 	let calls = |events: &[M::Event]| events.iter().map(|event| format!("{event:?}")).collect();
 	match search {
 		Search::Check => match checker.check() {
 			Ok(stats) => Verdict::Pass(stats),
-			Err(kla::Error::Violation(violation)) if violation.cycle.is_none() => {
+			Err(klaw::Error::Violation(violation)) if violation.cycle.is_none() => {
 				Verdict::Broken(violation.rule, calls(&violation.trace.events))
 			}
 			Err(err) => panic!("unexpected verdict: {err:?}"),

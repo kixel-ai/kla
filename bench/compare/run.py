@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare kla against stateright and TLC on the same models, one fresh process per sample."""
+"""Compare klaw against stateright and TLC on the same models, one fresh process per sample."""
 
 import argparse
 import csv
@@ -27,11 +27,11 @@ CASES = {
 }
 
 RUST_TOOLS = (
-	"kla-check-1",
-	"kla-check-8",
-	"kla-exact-1",
-	"kla-exact-8",
-	"kla-live-1",
+	"klaw-check-1",
+	"klaw-check-8",
+	"klaw-exact-1",
+	"klaw-exact-8",
+	"klaw-live-1",
 	"stateright-1",
 	"stateright-8",
 )
@@ -62,7 +62,7 @@ def prepare_rust(work):
 		path.parent.mkdir(parents=True, exist_ok=True)
 		if not path.exists():
 			with urlopen(f"{source}/{name}") as response:
-				source_text = response.read().replace(b"kio::model", b"kla")
+				source_text = response.read().replace(b"kio::model", b"klaw")
 			if name == "send_credit/world.rs":
 				old = b"fn transition(&self, next: &Self)"
 				if source_text.count(old) != 1:
@@ -74,9 +74,9 @@ def prepare_rust(work):
 	shutil.copyfile(HERE / "main.rs", runner / "src" / "main.rs")
 	shutil.copyfile(ROOT / "bench" / "state-matching" / "abp.rs", runner / "src" / "abp.rs")
 	(runner / "Cargo.toml").write_text(
-		'[package]\nname = "kla-compare"\nversion = "0.0.0"\n'
+		'[package]\nname = "klaw-compare"\nversion = "0.0.0"\n'
 		'edition = "2024"\npublish = false\n\n[dependencies]\n'
-		f'kla = {{ path = {json.dumps(str(ROOT))} }}\n'
+		f'klaw = {{ path = {json.dumps(str(ROOT))} }}\n'
 		f'stateright = "={STATERIGHT}"\n'
 		"\n[workspace]\n",
 		encoding="utf-8",
@@ -158,10 +158,10 @@ def main():
 	args = parser.parse_args()
 	if sys.platform != "linux":
 		parser.error("this comparison harness measures Linux VmHWM and wait4 ru_maxrss")
-	work = ROOT / ".tmp" / "kla-compare"
+	work = ROOT / ".tmp" / "klaw-compare"
 	runner = prepare_rust(work)
 	command("cargo", "build", "--release", "--target-dir", work / "target", cwd=runner)
-	binary = work / "target" / "release" / "kla-compare"
+	binary = work / "target" / "release" / "klaw-compare"
 	have_tlc = (not args.skip_tlc) and (shutil.which("tlc") is not None)
 	tla_dir = prepare_tla(work) if have_tlc else None
 

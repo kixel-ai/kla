@@ -6,7 +6,7 @@ use std::hash::Hash;
 use std::num::NonZeroUsize;
 use std::time::Instant;
 
-use kla::{Explore, Fair, Machine, Property};
+use klaw::{Explore, Fair, Machine, Property};
 use send_credit::world::{Action, World, configs};
 use stateright::{Checker as _, Model};
 
@@ -23,7 +23,7 @@ impl<const S: usize, const G: usize> Fair for World<S, G> {
 	}
 }
 
-/// Adapts any `kla::Explore` machine to `stateright::Model` with identical states, transitions,
+/// Adapts any `klaw::Explore` machine to `stateright::Model` with identical states, transitions,
 /// invariant checks, and transition checks.
 struct StaterightAdapter<M>(M);
 
@@ -60,22 +60,22 @@ where
 	}
 }
 
-fn measure_kla<M: Fair + Debug + Send + Sync>(mode: &str, model: M, property: Property<M>) {
+fn measure_klaw<M: Fair + Debug + Send + Sync>(mode: &str, model: M, property: Property<M>) {
 	let start = Instant::now();
 	let stats = match mode {
-		"kla-check-1" => kla::checker(model).check().unwrap(),
-		"kla-check-8" => kla::checker(model)
+		"klaw-check-1" => klaw::checker(model).check().unwrap(),
+		"klaw-check-8" => klaw::checker(model)
 			.threads(NonZeroUsize::new(8).unwrap())
 			.check()
 			.unwrap(),
-		"kla-exact-1" => kla::checker(model).exact().check().unwrap(),
-		"kla-exact-8" => kla::checker(model)
+		"klaw-exact-1" => klaw::checker(model).exact().check().unwrap(),
+		"klaw-exact-8" => klaw::checker(model)
 			.exact()
 			.threads(NonZeroUsize::new(8).unwrap())
 			.check()
 			.unwrap(),
-		"kla-live-1" => kla::checker(model).live(&[property]).unwrap(),
-		_ => panic!("unknown kla mode {mode}"),
+		"klaw-live-1" => klaw::checker(model).live(&[property]).unwrap(),
+		_ => panic!("unknown klaw mode {mode}"),
 	};
 	let seconds = start.elapsed().as_secs_f64();
 	let peak = peak_rss();
@@ -108,7 +108,7 @@ fn run_credit<const S: usize, const G: usize>(tool: &str, world: World<S, G>) {
 	match tool {
 		"stateright-1" => measure_stateright(1, world),
 		"stateright-8" => measure_stateright(8, world),
-		other => measure_kla(other, world, Property::eventually("Quiet", quiet)),
+		other => measure_klaw(other, world, Property::eventually("Quiet", quiet)),
 	}
 }
 
@@ -117,7 +117,7 @@ fn run_abp(tool: &str) {
 	match tool {
 		"stateright-1" => measure_stateright(1, model),
 		"stateright-8" => measure_stateright(8, model),
-		other => measure_kla(other, model, abp::progress()),
+		other => measure_klaw(other, model, abp::progress()),
 	}
 }
 

@@ -2,7 +2,7 @@
 
 ## Goal
 
-Make `kla::history(Session::new(), 3).check()?` check every accepted event sequence up to length three and `.find(goal)?` return a shortest witness when one exists. A passing run proves coverage only through the requested depth.
+Make `klaw::history(Session::new(), 3).check()?` check every accepted event sequence up to length three and `.find(goal)?` return a shortest witness when one exists. A passing run proves coverage only through the requested depth.
 
 ## Plan
 

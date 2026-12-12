@@ -1,159 +1,80 @@
-<h1 align="center">
-  <img src="assets/kla.svg" alt="kla" width="380">
-</h1>
-
 <p align="center">
-  <strong>Exhaustive model checking for Rust state machines.</strong><br>
-  Find the shortest sequence of events that breaks a safety rule.
+  <a href="https://klaw.kixel.me/"><img src="https://klaw.kixel.me/og.png" width="100%" alt="klaw · Model checking for Rust. Prove it holds. Or see it break."></a>
 </p>
 
 <p align="center">
-  <a href="https://crates.io/crates/kla"><img src="https://img.shields.io/crates/v/kla.svg" alt="crates.io"></a>
-  <a href="https://docs.rs/kla"><img src="https://docs.rs/kla/badge.svg" alt="API docs"></a>
+  <a href="https://klaw.kixel.me/">klaw.kixel.me</a> ·
+  <a href="https://docs.rs/klaw/">Docs</a> ·
+  <a href="https://crates.io/crates/klaw">crates.io</a>
 </p>
 
-## One packet, two ACKs
-
-A sender has room for one packet in flight. An acknowledgement (ACK) frees the slot.
-What happens if the network delivers the ACK twice?
+## Agent prompt
 
 ```text
-OneSlot broken after 3 steps:
-0: Tx { free: 1, pending: false }
-1: Send
-   Tx { free: 0, pending: true }
-2: Ack
-   Tx { free: 1, pending: true }
-3: Ack
-   Tx { free: 2, pending: true }
+Find all implicit invariants in my Rust code. Use klaw to check my
+production code directly. Choose state exploration or bounded history
+replay for each rule. Formally prove it within the model or give me a
+replayable counterexample. Report assumptions, bounds and gaps.
 ```
 
-Step 2 gives it away. The slot is free, but the sender still thinks a packet is pending.
-A second ACK gives it a slot it never had.
+## Catch bugs your tests miss
 
-## Try it
+Some bugs only show up when events happen in just the wrong order.
+With klaw, you don’t have to guess which order that is.
 
-Implement [`Machine`](https://docs.rs/kla/latest/kla/trait.Machine.html) for one deterministic step and
-[`Explore`](https://docs.rs/kla/latest/kla/trait.Explore.html) to list possible events.
-kla searches breadth-first from the initial state. It runs inside `cargo test` with two dependencies and no config files.
+- **Cover more cases.** Describe what must always be true. klaw can check that rule
+  across millions of cases in your model without a separate test for each one.
+- **Check the Rust you ship.** Your agent builds a model that calls your production
+  functions directly. Change a function and the next run checks the updated code.
+- **Reproduce rare bugs.** Get the shortest sequence of events that breaks a safety rule.
+  Replay it to see what went wrong and verify your fix.
 
-```sh
-cargo add --dev kla
-```
+## 100x faster than TLC, same results
 
-<details>
-<summary><strong>Reproduce the duplicate ACK and fix it in one line</strong></summary>
+Both checkers passed MoQ’s SendCreditStreams safety check and counted **296,373 distinct states**.
+klaw used **under 0.5%** of TLC’s peak memory.
 
-Save this as `tests/window.rs` and run `cargo test --test window`. The test should fail with the trace above.
+| Checker | Time | Peak memory |
+| :--- | ---: | ---: |
+| **klaw** | **0.159 s** | **15.3 MiB** |
+| TLC | 16.293 s | 3.34 GiB |
 
-```rust
-use kla::{Disabled, Explore, Machine};
+<sub>Medians of three single-worker safety checks on Linux. klaw 0.4.0 (then named kla) timed the in-process search with
+128-bit fingerprints. Timing for TLC 1.7.4, the TLA+ model checker, includes JVM startup. Memory is peak RSS.</sub>
 
-#[derive(Clone, Debug, Eq, PartialEq, Hash)]
-struct Tx {
-    free: u8,
-    pending: bool,
-}
+[See the measurements](bench/compare/README.md#methodology) · [Raw results](bench/compare/results.csv)
 
-#[derive(Clone, Debug)]
-enum Event { Send, Ack }
+## How MoQ uses klaw
 
-impl Machine for Tx {
-    type Event = Event;
-    type Output = ();
-
-    fn step(&mut self, event: Event, _: &mut Vec<()>) -> Result<(), Disabled> {
-        match event {
-            Event::Send if self.free > 0 => {
-                self.free -= 1;
-                self.pending = true;
-            }
-            Event::Ack if self.pending => {
-                self.free += 1;
-            }
-            _ => return Err(Disabled),
-        }
-        Ok(())
-    }
-
-    fn invariant(&self) -> Result<(), &'static str> {
-        if self.free > 1 { Err("OneSlot") } else { Ok(()) }
-    }
-}
-
-impl Explore for Tx {
-    fn events(&self, out: &mut Vec<Event>) {
-        out.extend([Event::Send, Event::Ack]);
-    }
-}
-
-#[test]
-fn one_slot() {
-    let start = Tx { free: 1, pending: false };
-    kla::checker(start).exact().check().unwrap();
-}
-```
-
-Add **`self.pending = false;`** just after `self.free += 1;` and run it again.
-Now only two states are reachable, even after arbitrarily many send/ack rounds.
-The rule checks slot capacity. To check that an ACK belongs to the right packet, include packet IDs in the model.
-
-</details>
-
-## What can you check?
-
-| Search | Result |
-| --- | --- |
-| [`check()`](https://docs.rs/kla/latest/kla/struct.Checker.html#method.check) | Coverage statistics or a shortest trace to a broken invariant, transition rule, or deadlock. |
-| [`find(goal)`](https://docs.rs/kla/latest/kla/struct.Checker.html#method.find) | A shortest witness to a reachable goal, or `None` after a complete search. Ignores safety rules. |
-| [`live(properties)`](https://docs.rs/kla/latest/kla/struct.Checker.html#method.live) | Checks safety, then temporal properties such as “every request gets a reply.” A failure can show a path into a repeating cycle. |
-
-[Replay a trace](https://docs.rs/kla/latest/kla/struct.Trace.html#method.replay) to inspect each event, state, and output.
-For liveness, [weak and strong fairness](https://docs.rs/kla/latest/kla/trait.Fair.html) let you state what the environment
-promises. Weak fairness covers actions that stay enabled. Strong fairness also covers actions that keep becoming enabled.
-Without a fairness promise, a behavior may stay in one state forever.
-
-## How MoQ uses kla
-
-[Media over QUIC](https://github.com/moq-dev/moq) uses kla in `moq-net` tests in two ways.
-
-- **Step the production code.** The [subscription model][ranges] tries up to four edits, with delivery between edits.
-  It checks that combining pending edits gives the same ranges as applying them one at a time.
-- **Replay a history.** The [session model][session] tries up to three events against a fresh publisher and subscriber
-  over an in-memory transport with simulated time. It checks that the reader accounts for every group it is owed.
-  The event list is the state, so the live session never needs to implement `Clone` or `Hash`.
+[Media over QUIC](https://github.com/moq-dev/moq) checks [subscription changes][ranges] against the
+same Rust functions it ships. Its [session tests][session] replay short event histories on a fresh
+connection to check that the reader accounts for every group it’s owed.
 
 [ranges]: https://github.com/moq-dev/moq/blob/c0dfa0d0d4f64f553494a65218b3a376cc679d05/rs/moq-net/src/lite/bounds_tests.rs
 [session]: https://github.com/moq-dev/moq/blob/c0dfa0d0d4f64f553494a65218b3a376cc679d05/rs/moq-net/src/lite/accounting_model.rs
 
-## What a pass means
+## For agents
 
-- **Bound the model.** Offer every relevant event in a deterministic order and keep the reachable state space finite.
-  A refused event (`Disabled`) must leave state and outputs unchanged. If no event is enabled, kla reports a deadlock
-  unless [`quiet()`](https://docs.rs/kla/latest/kla/trait.Explore.html#method.quiet) accepts the state.
-- **Choose how to compare states.** By default kla uses 128-bit fingerprints. Collisions can hide states, especially
-  if a custom `Hash` omits fields. Use `.exact()` to keep each state and compare by `Eq`.
-- **Distinguish a limit from a pass.** If `.max_states(n)` or `.max_depth(d)` cuts a search short,
-  `Exceeded` includes a trace past the bound. It gives no verdict.
+### Choose a model
 
-## Performance
+- **Explore states.** Use this when a snapshot tells you what can happen next. Include every field
+  that affects behavior or the rules. The checker can merge paths with the same future.
+- **Replay histories.** Use this when live state is hard to copy or earlier events matter. Replay each
+  sequence from a fresh start. Use the history API when available. In 0.4.0, use the event list as
+  the model state. A pass covers only sequences up to the length you chose.
 
-On the four-group send-credit benchmark, kla checked **10,969,374 states** in **2.08 seconds** with eight threads.
-Keeping full states for exact matching took **3.09 seconds**. Both are medians of three safety runs on Windows 11
-with an Intel Core Ultra 7 260K. The TLC and Stateright comparisons below used a separate Linux host.
+### Check the result
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://github.com/kixel-ai/kla/raw/HEAD/assets/charts/scaling-dark.svg">
-  <img src="https://github.com/kixel-ai/kla/raw/HEAD/assets/charts/scaling-light.svg" alt="Eight threads checked 5.26 million states per second with fingerprints and 3.55 million with exact matching." width="100%">
-</picture>
+- **Check progress.** Use liveness on the state graph for promises that something eventually happens.
+  State which actions the environment must let run and why.
+- **Find a witness.** Confirm that the model can reach the condition each rule depends on.
+  Replay failures against production code.
+- **Report the limits.** State the bounds you checked. The default 128-bit fingerprints assume
+  no collisions. Compare full states to remove that assumption. A search cut short by a resource
+  limit is inconclusive.
 
-Use `.parallel()` for multi-core search or [`.canonical(key)`](https://docs.rs/kla/latest/kla/struct.Checker.html#method.canonical)
-to merge interchangeable states. Both work with `check` and `find`. Liveness runs on one thread without symmetry reduction.
+---
 
-[Scaling and memory measurements](bench/state-matching/README.md#parallel-safety-search) ·
-[Comparisons with TLC and Stateright](bench/compare/README.md) ·
-[Raw timings](bench/state-matching/parallel.csv)
-
-## License
+<a href="https://klaw.kixel.me/"><img src="https://klaw.kixel.me/klaw.svg" alt="klaw" width="120"></a>
 
 Licensed under either [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.

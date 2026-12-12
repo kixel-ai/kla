@@ -47,7 +47,7 @@
 //! memory and 1.4 to 1.9 times as long.
 //!
 //! ```
-//! use kla::{Disabled, Explore, Machine};
+//! use klaw::{Disabled, Explore, Machine};
 //!
 //! /// A counter that a reset sends back to zero.
 //! #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -86,10 +86,10 @@
 //!     }
 //! }
 //!
-//! let stats = kla::checker(Counter { n: 0, cap: 3 }).check().unwrap();
+//! let stats = klaw::checker(Counter { n: 0, cap: 3 }).check().unwrap();
 //! assert_eq!(stats.distinct, 4);
 //!
-//! let Err(kla::Error::Violation(violation)) = kla::checker(Counter { n: 0, cap: 5 }).check() else {
+//! let Err(klaw::Error::Violation(violation)) = klaw::checker(Counter { n: 0, cap: 5 }).check() else {
 //!     panic!("expected a broken invariant");
 //! };
 //! assert_eq!(violation.rule, "AtMostThree");
@@ -532,7 +532,7 @@ impl<M: Machine, S> Checker<M, S> {
 	/// symmetric leaves some reachable states unchecked.
 	///
 	/// ```
-	/// use kla::{Disabled, Explore, Machine};
+	/// use klaw::{Disabled, Explore, Machine};
 	///
 	/// /// Three interchangeable workers, each counting to two.
 	/// #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -561,7 +561,7 @@ impl<M: Machine, S> Checker<M, S> {
 	///     }
 	/// }
 	///
-	/// let stats = kla::checker(Pool([0; 3])).check().unwrap();
+	/// let stats = klaw::checker(Pool([0; 3])).check().unwrap();
 	/// assert_eq!(stats.distinct, 27);
 	/// // Workers are interchangeable, so a state is the multiset of their counts.
 	/// let sorted = |pool: &Pool| {
@@ -569,7 +569,7 @@ impl<M: Machine, S> Checker<M, S> {
 	///     counts.sort();
 	///     counts
 	/// };
-	/// let stats = kla::checker(Pool([0; 3])).canonical(sorted).check().unwrap();
+	/// let stats = klaw::checker(Pool([0; 3])).canonical(sorted).check().unwrap();
 	/// assert_eq!(stats.distinct, 10);
 	/// ```
 	///
@@ -577,7 +577,7 @@ impl<M: Machine, S> Checker<M, S> {
 	/// offered:
 	///
 	/// ```compile_fail,E0599
-	/// # use kla::{Disabled, Explore, Fair, Machine};
+	/// # use klaw::{Disabled, Explore, Fair, Machine};
 	/// # #[derive(Clone, PartialEq, Eq, Hash)]
 	/// # struct Idle;
 	/// # impl Machine for Idle {
@@ -599,7 +599,7 @@ impl<M: Machine, S> Checker<M, S> {
 	/// #         false
 	/// #     }
 	/// # }
-	/// let _ = kla::checker(Idle).canonical(|_: &Idle| ()).live(&[]);
+	/// let _ = klaw::checker(Idle).canonical(|_: &Idle| ()).live(&[]);
 	/// ```
 	pub fn canonical<F, K>(self, f: F) -> Checker<M, S, F>
 	where
@@ -622,7 +622,7 @@ impl<M: Machine + Send + Sync, S, C> Checker<M, S, C> {
 	/// unknown), as [`threads`](Checker::threads) does.
 	///
 	/// ```compile_fail,E0599
-	/// # use kla::{Disabled, Explore, Fair, Machine};
+	/// # use klaw::{Disabled, Explore, Fair, Machine};
 	/// # #[derive(Clone, PartialEq, Eq, Hash)]
 	/// # struct Idle;
 	/// # impl Machine for Idle {
@@ -645,7 +645,7 @@ impl<M: Machine + Send + Sync, S, C> Checker<M, S, C> {
 	/// #     }
 	/// # }
 	/// // Liveness runs on one thread only.
-	/// let _ = kla::checker(Idle).parallel().live(&[]);
+	/// let _ = klaw::checker(Idle).parallel().live(&[]);
 	/// ```
 	pub fn parallel(self) -> Checker<M, Safety, C> {
 		self.threads(std::thread::available_parallelism().unwrap_or(NonZeroUsize::MIN))
@@ -666,7 +666,7 @@ impl<M: Machine + Send + Sync, S, C> Checker<M, S, C> {
 	/// [`live`](Checker::live) runs on one thread only, so it is not offered here:
 	///
 	/// ```compile_fail,E0599
-	/// # use kla::{Disabled, Explore, Fair, Machine};
+	/// # use klaw::{Disabled, Explore, Fair, Machine};
 	/// # #[derive(Clone, PartialEq, Eq, Hash)]
 	/// # struct Idle;
 	/// # impl Machine for Idle {
@@ -689,13 +689,13 @@ impl<M: Machine + Send + Sync, S, C> Checker<M, S, C> {
 	/// #     }
 	/// # }
 	/// let threads = std::num::NonZeroUsize::new(4).unwrap();
-	/// let _ = kla::checker(Idle).threads(threads).live(&[]);
+	/// let _ = klaw::checker(Idle).threads(threads).live(&[]);
 	/// ```
 	///
 	/// while a check of the same machine runs on several threads:
 	///
 	/// ```
-	/// # use kla::{Disabled, Explore, Fair, Machine};
+	/// # use klaw::{Disabled, Explore, Fair, Machine};
 	/// # #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 	/// # struct Idle;
 	/// # impl Machine for Idle {
@@ -721,9 +721,9 @@ impl<M: Machine + Send + Sync, S, C> Checker<M, S, C> {
 	/// #     }
 	/// # }
 	/// let threads = std::num::NonZeroUsize::new(4).unwrap();
-	/// kla::checker(Idle).threads(threads).check().unwrap();
-	/// kla::checker(Idle).parallel().check().unwrap();
-	/// kla::checker(Idle).live(&[]).unwrap();
+	/// klaw::checker(Idle).threads(threads).check().unwrap();
+	/// klaw::checker(Idle).parallel().check().unwrap();
+	/// klaw::checker(Idle).live(&[]).unwrap();
 	/// ```
 	pub fn threads(self, n: NonZeroUsize) -> Checker<M, Safety, C> {
 		Checker {
