@@ -379,7 +379,8 @@ impl<M: Machine + fmt::Debug> fmt::Debug for Error<M> {
 	}
 }
 
-/// A search bound, as set on the [`Checker`].
+/// A search bound, as set on the [`Checker`]. A step past both bounds at once reports
+/// [`States`](Bound::States).
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Bound {
@@ -391,6 +392,13 @@ pub enum Bound {
 
 /// A search that reached past a bound, without a verdict: it admitted no state past it, but
 /// checked every state it admitted.
+///
+/// Invariants, [`quiet`](Explore::quiet), and goals ran on every admitted state.
+/// [`transition`](Explore::transition) ran on every step out of the level whose step first
+/// reached past the bound, including steps into states left out, but on no step out of a
+/// deeper level, even between two admitted states: a state left out could break a rule with
+/// a shorter trace, so a violation there would not be a shortest one. A violation the
+/// unbounded search reports may therefore not appear here.
 #[non_exhaustive]
 pub struct Exceeded<M: Machine> {
 	/// The bound passed.
@@ -480,7 +488,9 @@ impl<M: Machine, S, C> Checker<M, S, C> {
 	}
 
 	/// Admit at most `n` distinct states, ending with [`Error::Exceeded`] once a step reaches
-	/// past them and every admitted state is checked. Like any check that stops,
+	/// past them and every admitted state is checked, as [`Exceeded`] details. With `n` zero,
+	/// nothing is admitted or checked, and every [`Stats`] count is zero. Like any check that
+	/// stops,
 	/// [`check`](Checker::check) then searches the admitted states again to build its trace.
 	pub fn max_states(mut self, n: usize) -> Self {
 		self.bounds.states = Some(n);
@@ -488,7 +498,8 @@ impl<M: Machine, S, C> Checker<M, S, C> {
 	}
 
 	/// Admit no state more than `d` steps from the initial one, ending with [`Error::Exceeded`]
-	/// once a step reaches past them and every admitted state is checked. Like any check that
+	/// once a step reaches past them and every admitted state is checked, as [`Exceeded`]
+	/// details. Like any check that
 	/// stops, [`check`](Checker::check) then searches the admitted states again to build its
 	/// trace.
 	pub fn max_depth(mut self, d: usize) -> Self {
@@ -1099,7 +1110,12 @@ fn search<M: Explore, C: Canonical<M>, K: Matching<C::Key>>(
 
 	// The initial state is past this bound, so none of its rules or goals are checked.
 	if bounds.states == Some(0) {
-		return Search::Exceeded(Bound::States(0), Stats { distinct: 0, ..stats }, root());
+		let empty = Stats {
+			distinct: 0,
+			queue: 0,
+			..stats
+		};
+		return Search::Exceeded(Bound::States(0), empty, root());
 	}
 	if rules && let Err(rule) = init.invariant() {
 		return Search::Broken(rule, stats, root());
@@ -1691,6 +1707,17 @@ mod tests {
 			panic!("expected the initial state past the bound");
 		};
 		assert!(exceeded.trace.events.is_empty());
+		let empty = Stats {
+			distinct: 0,
+			generated: 0,
+			depth: 0,
+			queue: 0,
+		};
+		assert_eq!(exceeded.stats, empty);
+		let Err(exceeded) = diamond().max_states(0).find(|_, _| true) else {
+			panic!("expected the initial state past the bound");
+		};
+		assert_eq!(exceeded.stats, empty);
 		// A search that stops short has not ruled the goal out.
 		let Err(exceeded) = diamond().max_depth(1).find(|g, _| g.at == 7) else {
 			panic!("expected the depth bound exceeded");
@@ -1710,6 +1737,17 @@ mod tests {
 			panic!("expected the state bound exceeded");
 		};
 		assert_eq!(exceeded.bound, Bound::States(2));
+		// Even a step between two admitted states goes unchecked out of a deeper level: 2 is
+		// left out at depth 1, so the step from 1 back to 0 is not a shortest violation, though
+		// the unbounded search reports it.
+		const BACK: &[(u8, u8)] = &[(0, 1), (0, 2), (1, 0)];
+		let back = || checker(Graph::new(BACK, &[(Rule::Transition, 0)]));
+		assert_eq!(path(&violation(back().check()).trace), [1, 0]);
+		let Err(Error::Exceeded(exceeded)) = back().max_states(2).check() else {
+			panic!("expected the state bound exceeded");
+		};
+		assert_eq!((exceeded.bound, exceeded.stats.distinct), (Bound::States(2), 2));
+		assert_eq!(path(&exceeded.trace), [2]);
 		// Past the bound, the initial state's own rules go unchecked too.
 		let broken_init = checker(Graph::new(DIAMOND, &[(Rule::Invariant, 0)]));
 		let Err(Error::Exceeded(_)) = broken_init.max_states(0).check() else {

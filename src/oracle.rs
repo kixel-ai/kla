@@ -283,13 +283,11 @@ enum Expected {
 fn nothing_admitted() -> Expected {
 	Expected::Exceeded {
 		bound: Bound::States(0),
-		// kla still reports the unadmitted initial state as queued, which
-		// /quest/m1/bound-reporting.md changes to zero.
 		stats: Stats {
 			distinct: 0,
 			generated: 0,
 			depth: 0,
-			queue: 1,
+			queue: 0,
 		},
 		events: Vec::new(),
 	}
