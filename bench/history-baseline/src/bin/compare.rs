@@ -9,7 +9,8 @@ use std::sync::{Arc, Mutex};
 
 use kla::{Disabled, Explore, Machine};
 use kla_history_baseline::{
-	Case, Counters, Model, SEARCHES, Search, Tree, Variant, Verdict, Visit, cases, gaps_replayed, run, search, spans_replayed,
+	Case, Counters, Model, SEARCHES, Search, Tree, Variant, Verdict, Visit, cases, gaps_replayed, run, search,
+	spans_replayed,
 };
 
 /// What one enumeration of a tree saw, keyed by each history's formatted calls.
@@ -30,10 +31,19 @@ impl Log {
 	/// The difference from `want`, or `None` if they agree.
 	fn diff(&self, want: &Log) -> Option<String> {
 		let mut out = String::new();
-		let missing: Vec<_> = want.histories.keys().filter(|h| !self.histories.contains_key(*h)).collect();
-		let extra: Vec<_> = self.histories.keys().filter(|h| !want.histories.contains_key(*h)).collect();
-		let changed: Vec<_> =
-			(self.histories.iter()).filter(|(h, v)| want.histories.get(*h).is_some_and(|w| w != *v)).collect();
+		let missing: Vec<_> = want
+			.histories
+			.keys()
+			.filter(|h| !self.histories.contains_key(*h))
+			.collect();
+		let extra: Vec<_> = self
+			.histories
+			.keys()
+			.filter(|h| !want.histories.contains_key(*h))
+			.collect();
+		let changed: Vec<_> = (self.histories.iter())
+			.filter(|(h, v)| want.histories.get(*h).is_some_and(|w| w != *v))
+			.collect();
 		let unrefused: Vec<_> = want.disabled.difference(&self.disabled).collect();
 		let refused: Vec<_> = self.disabled.difference(&want.disabled).collect();
 		let rechecked: Vec<_> = self.rechecked.iter().collect();
@@ -43,7 +53,11 @@ impl Log {
 			("changed verdicts", changed.is_empty(), format!("{changed:?}")),
 			("refusals not seen", unrefused.is_empty(), format!("{unrefused:?}")),
 			("refusals not expected", refused.is_empty(), format!("{refused:?}")),
-			("histories checked twice", rechecked.is_empty(), format!("{rechecked:?}")),
+			(
+				"histories checked twice",
+				rechecked.is_empty(),
+				format!("{rechecked:?}"),
+			),
 		] {
 			if !empty {
 				writeln!(out, "{what}: {list}").unwrap();
@@ -72,7 +86,10 @@ impl Log {
 		for (history, (verdict, _)) in &self.histories {
 			if verdict != "ok" {
 				let len = calls(history);
-				shortest.entry(verdict.clone()).and_modify(|n: &mut usize| *n = (*n).min(len)).or_insert(len);
+				shortest
+					.entry(verdict.clone())
+					.and_modify(|n: &mut usize| *n = (*n).min(len))
+					.or_insert(len);
 			}
 		}
 		shortest
@@ -81,7 +98,11 @@ impl Log {
 
 /// How many calls a formatted history holds.
 fn calls(history: &str) -> usize {
-	if history == "[]" { 0 } else { history.matches("), ").count() + 1 }
+	if history == "[]" {
+		0
+	} else {
+		history.matches("), ").count() + 1
+	}
 }
 
 fn verdict(result: Result<(), &'static str>) -> String {
@@ -119,7 +140,9 @@ fn enumerate<M: Model>(root: M) -> Log {
 			}
 		}
 		let quiet = quiet.then(|| verdict(state.quiet()));
-		let old = log.histories.insert(history.clone(), (verdict(state.invariant()), quiet));
+		let old = log
+			.histories
+			.insert(history.clone(), (verdict(state.invariant()), quiet));
 		assert!(old.is_none(), "{history} reached twice");
 	}
 	log
@@ -164,7 +187,11 @@ impl<M: Model> Machine for Recorded<M> {
 		let history = format(self.model.history());
 		let result = self.model.step(event, out);
 		if result.is_err() {
-			self.log.lock().unwrap().disabled.insert((history, format!("{event:?}")));
+			self.log
+				.lock()
+				.unwrap()
+				.disabled
+				.insert((history, format!("{event:?}")));
 		}
 		result
 	}
@@ -204,7 +231,10 @@ impl<M: Model> Explore for Recorded<M> {
 		let result = self.model.quiet();
 		let history = format(self.model.history());
 		let mut log = self.log.lock().unwrap();
-		log.histories.get_mut(&history).expect("checked before it is expanded").1 = Some(verdict(result));
+		log.histories
+			.get_mut(&history)
+			.expect("checked before it is expanded")
+			.1 = Some(verdict(result));
 		result
 	}
 }
@@ -258,7 +288,11 @@ impl Visit for Compare<'_> {
 			panic!("expected a pass, got {verdict:?}");
 		};
 		assert_eq!(stats.distinct, self.want.histories.len(), "{stats:?}");
-		assert_eq!(stats.generated, self.want.histories.len() - 1, "a tree has one way into each history");
+		assert_eq!(
+			stats.generated,
+			self.want.histories.len() - 1,
+			"a tree has one way into each history"
+		);
 		if let Some(diff) = log.diff(self.want) {
 			panic!("kla's check differs from the enumeration:\n{diff}");
 		}
@@ -277,7 +311,10 @@ impl Visit for Replay<'_> {
 		for call in self.0 {
 			events.clear();
 			state.events(&mut events);
-			let event = *events.iter().find(|event| format!("{event:?}") == *call).expect("offered");
+			let event = *events
+				.iter()
+				.find(|event| format!("{event:?}") == *call)
+				.expect("offered");
 			state.step(event, &mut Vec::new()).expect("accepted");
 		}
 		verdict(state.invariant())
@@ -308,10 +345,15 @@ impl Visit for Phases {
 			accepted: calls,
 			replays: calls,
 		};
-		format!("first	{}
+		format!(
+			"first	{}
 second	{}
 trace	{}
-", row(second - first), row(end - second - trace), row(trace))
+",
+			row(second - first),
+			row(end - second - trace),
+			row(trace)
+		)
 	}
 }
 
@@ -321,10 +363,20 @@ fn mutated(want: &Log) {
 
 	let history = vec![Op::Append(1), Op::Append(2), Op::Append(3)];
 	let cut = (history.clone(), Op::Frame(2, 3));
-	assert!(want.histories.contains_key(&format(&[&history[..], &[cut.1]].concat())), "cut call is enabled");
+	assert!(
+		want.histories.contains_key(&format(&[&history[..], &[cut.1]].concat())),
+		"cut call is enabled"
+	);
 	let root = || Retained::new(Spans::new(4, false));
 	// Removing one enabled call at a depth-three history loses one history.
-	let (verdict, log) = recorded(root(), false, Some(Mutation { cut: cut.clone(), add: None }));
+	let (verdict, log) = recorded(
+		root(),
+		false,
+		Some(Mutation {
+			cut: cut.clone(),
+			add: None,
+		}),
+	);
 	let Verdict::Pass(stats) = verdict else {
 		panic!("{verdict:?}");
 	};
@@ -334,11 +386,21 @@ fn mutated(want: &Log) {
 
 	// Offering a call no history offers elsewhere keeps every count, and only the sets differ.
 	let add = (vec![Op::Append(1), Op::Append(2), Op::Finish(0, 3)], Op::Append(4));
-	let (verdict, log) = recorded(root(), false, Some(Mutation { cut, add: Some(add.clone()) }));
+	let (verdict, log) = recorded(
+		root(),
+		false,
+		Some(Mutation {
+			cut,
+			add: Some(add.clone()),
+		}),
+	);
 	let Verdict::Pass(swapped) = verdict else {
 		panic!("{verdict:?}");
 	};
-	assert_eq!((swapped.distinct, swapped.generated), (want.histories.len(), want.histories.len() - 1));
+	assert_eq!(
+		(swapped.distinct, swapped.generated),
+		(want.histories.len(), want.histories.len() - 1)
+	);
 	assert_eq!(log.disabled.len(), want.disabled.len(), "the same number of refusals");
 	let diff = log.diff(want).expect("a substituted call is caught");
 	println!("Substituted {:?} after {:?}, with equal counts:\n{diff}", add.1, add.0);
@@ -353,14 +415,21 @@ fn main() {
 		let want = tree.visit(Variant::Original, Enumerate);
 		want.write(&dir, tree);
 		// Retaining the verdict must change nothing the rules or calls decide.
-		assert!(tree.visit(Variant::Retained, Enumerate) == want, "{}: retained enumeration differs", tree.name());
+		assert!(
+			tree.visit(Variant::Retained, Enumerate) == want,
+			"{}: retained enumeration differs",
+			tree.name()
+		);
 		logs.insert(tree.name(), want);
 	}
 
 	for (tree, search) in SEARCHES {
 		let want = &logs[tree.name()];
 		let mut found: Option<Verdict> = None;
-		for case in cases().into_iter().filter(|case| case.tree == tree && case.search == search) {
+		for case in cases()
+			.into_iter()
+			.filter(|case| case.tree == tree && case.search == search)
+		{
 			let Case { variant, exact, .. } = case;
 			if search == Search::Check && tree != Tree::Overlap {
 				tree.visit(variant, Compare { want, exact });
@@ -379,7 +448,11 @@ fn main() {
 			match search {
 				Search::Find(_) => assert_eq!(calls.len(), shortest[rule], "{case}: not a shortest witness"),
 				Search::Check => {
-					assert_eq!(calls.len(), *shortest.values().min().unwrap(), "{case}: not a shortest violation")
+					assert_eq!(
+						calls.len(),
+						*shortest.values().min().unwrap(),
+						"{case}: not a shortest violation"
+					)
 				}
 			}
 			match &found {
@@ -400,8 +473,10 @@ fn main() {
 
 	mutated(&logs["spans"]);
 
-	let mut phases = String::from("variant	phase	attempts	accepted	replays
-");
+	let mut phases = String::from(
+		"variant	phase	attempts	accepted	replays
+",
+	);
 	for variant in Variant::ALL {
 		for line in Tree::Overlap.visit(variant, Phases).lines() {
 			writeln!(phases, "{variant:?}	{line}").unwrap();
@@ -420,10 +495,18 @@ fn main() {
 			Verdict::Broken(rule, calls) => format!("{rule} in {}", calls.len()),
 		};
 		let c = outcome.counters;
-		writeln!(counts, "{case}\t{verdict}\t{}\t{}\t{}", c.attempts, c.accepted, c.replays).unwrap();
+		writeln!(
+			counts,
+			"{case}\t{verdict}\t{}\t{}\t{}",
+			c.attempts, c.accepted, c.replays
+		)
+		.unwrap();
 	}
 	// The replay-only benchmarks replay exactly what a retained check does.
-	for (tree, replayed) in [(Tree::Spans, spans_replayed().len()), (Tree::Gaps, gaps_replayed().len())] {
+	for (tree, replayed) in [
+		(Tree::Spans, spans_replayed().len()),
+		(Tree::Gaps, gaps_replayed().len()),
+	] {
 		let case = Case {
 			tree,
 			search: Search::Check,
