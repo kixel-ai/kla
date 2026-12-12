@@ -1176,9 +1176,8 @@ fn search<M: Explore, C: Canonical<M>, K: Matching<C::Key>>(
 				// Admitting nothing more, so whether `next` is new does not matter.
 				continue;
 			}
-			let Ok(child) = u32::try_from(stats.distinct) else {
-				panic!("more than 2^32 states");
-			};
+			// `None` once 2^32 states are indexed, so only a new state past them stops the search.
+			let child = u32::try_from(stats.distinct).ok();
 			let key = canonical.key(next);
 			let probe = K::probe(&key);
 			let bound = match bounds {
@@ -1186,10 +1185,11 @@ fn search<M: Explore, C: Canonical<M>, K: Matching<C::Key>>(
 				Bounds { depth: Some(d), .. } if stats.depth >= d => Some(Bound::Depth(d)),
 				_ => None,
 			};
-			// At a bound, only look `next` up, so a state past it never grows the table.
-			let new = match bound {
-				Some(_) => !record.seen(&key, probe),
-				None => record.visit(&key, probe, child),
+			// At a bound or out of indices, only look `next` up, so a state that cannot be
+			// admitted never grows the table.
+			let new = match (bound, child) {
+				(None, Some(child)) => record.visit(&key, probe, child),
+				_ => !record.seen(&key, probe),
 			};
 			drop(key);
 			if !new {
@@ -1205,6 +1205,9 @@ fn search<M: Explore, C: Canonical<M>, K: Matching<C::Key>>(
 				passed = Some((bound, stats.depth, end));
 				continue;
 			}
+			let Some(child) = child else {
+				panic!("more than 2^32 states");
+			};
 			stale = false;
 			let next = spare.take().expect("stepped");
 			let Ok(position) = u32::try_from(position) else {
