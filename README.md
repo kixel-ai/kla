@@ -26,7 +26,7 @@ With klaw, you don’t have to guess which order that is.
   across millions of cases in your model without a separate test for each one.
 - **Check the Rust you ship.** Your agent builds a model that calls your production
   functions directly. Change a function and the next run checks the updated code.
-- **Reproduce rare bugs.** Get the shortest sequence of events that breaks a rule.
+- **Reproduce rare bugs.** Get the shortest sequence of events that breaks a safety rule.
   Replay it to see what went wrong and verify your fix.
 
 ## 100x faster than TLC, same results
@@ -60,8 +60,8 @@ connection to check that the reader accounts for every group it’s owed.
 - **Explore states.** Use this when a snapshot tells you what can happen next. Include every field
   that affects behavior or the rules. The checker can merge paths with the same future.
 - **Replay histories.** Use this when live state is hard to copy or earlier events matter. Replay each
-  sequence from a fresh start. In 0.4.0, use the event list as the model state. Report the maximum
-  length you checked.
+  sequence from a fresh start. Use the history API when available. In 0.4.0, use the event list as
+  the model state. A pass covers only sequences up to the length you chose.
 
 ### Check the result
 
@@ -69,11 +69,12 @@ connection to check that the reader accounts for every group it’s owed.
   State which actions the environment must let run and why.
 - **Find a witness.** Confirm that the model can reach the condition each rule depends on.
   Replay failures against production code.
-- **Report the limits.** For a proof, compare full states. If you use fingerprints, state the
-  no-collision assumption. A search that hits a resource limit before it finishes is inconclusive.
+- **Report the limits.** State the bounds you checked. The default 128-bit fingerprints assume
+  no collisions. Compare full states to remove that assumption. A search cut short by a resource
+  limit is inconclusive.
 
 ---
 
-<a href="https://klaw.kixel.me/"><img src="assets/klaw.svg" alt="klaw" width="120"></a>
+<a href="https://klaw.kixel.me/"><img src="https://klaw.kixel.me/klaw.svg" alt="klaw" width="120"></a>
 
 Licensed under either [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.
