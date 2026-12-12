@@ -104,7 +104,8 @@ impl<M: Fair> Checker<M> {
 	///
 	/// If [`step`](crate::Machine::step) changes a machine it refuses an event in, or if a
 	/// replay ends somewhere else because [`events`](Explore::events) or `step` is not
-	/// deterministic.
+	/// deterministic. Also if the graph would hold more than 2^32 states, or a shortest stem
+	/// would take 2^32 steps or more.
 	///
 	/// ```
 	/// use kla::{Disabled, Explore, Fair, Machine, Property};
@@ -230,8 +231,9 @@ fn states(n: usize) -> impl DoubleEndedIterator<Item = u32> + ExactSizeIterator 
 }
 
 /// A state's group in `Graph::lasso`: a component, or a set awaiting a split. Each component
-/// found gets a fresh one, and a split leaves fewer states than it found, so there are fewer
-/// than twice as many groups as states: too many for a `u32` past 2^31 states.
+/// found gets a fresh one. Each split drops a state from every later component, so there are
+/// at most as many components as states, plus the first group: one too many for a `u32` at
+/// 2^32 states.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Group(NonZeroU64);
 
@@ -406,16 +408,13 @@ impl<'p, M: Fair, K: Matching<M>> Graph<'p, M, K> {
 				continue;
 			}
 			let u = queue.pop_front().expect("nonempty");
-			// A stem may pass a state twice, once on the search's path and once in the region,
-			// so it can outgrow the state count.
-			let d = dist[u as usize]
-				.expect("queued")
-				.checked_add(1)
-				.expect("a stem shorter than 2^32 steps");
+			let d = dist[u as usize].expect("queued");
 			for e in self.out(u) {
 				let to = self.edges[e].to;
 				if dist[to as usize].is_none() && region(to) {
-					dist[to as usize] = Some(d);
+					// A stem may pass a state twice, once on the search's path and once in the
+					// region, so it can outgrow the state count.
+					dist[to as usize] = Some(d.checked_add(1).expect("a stem shorter than 2^32 steps"));
 					via[to as usize] = Some(u);
 					queue.push_back(to);
 				}
