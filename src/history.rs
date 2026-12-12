@@ -185,7 +185,9 @@ where
 	/// ```compile_fail,E0599
 	/// # use std::rc::Rc;
 	/// # use klaw::{Disabled, History};
-	/// struct Local(Rc<()>);
+	/// struct Local {
+	///     _shared: Rc<()>,
+	/// }
 	/// impl History for Local {
 	///     type Event = ();
 	///     type Observation = ();
@@ -194,7 +196,7 @@ where
 	///         Ok(())
 	///     }
 	/// }
-	/// let _ = klaw::history(Local(Rc::new(())), 1).parallel();
+	/// let _ = klaw::history(Local { _shared: Rc::new(()) }, 1).parallel();
 	/// ```
 	///
 	/// while on one thread it needs no bounds beyond [`History`]:
@@ -202,7 +204,9 @@ where
 	/// ```
 	/// # use std::rc::Rc;
 	/// # use klaw::{Disabled, History};
-	/// # struct Local(Rc<()>);
+	/// # struct Local {
+	/// #     _shared: Rc<()>,
+	/// # }
 	/// # impl History for Local {
 	/// #     type Event = ();
 	/// #     type Observation = ();
@@ -211,7 +215,7 @@ where
 	/// #         Ok(())
 	/// #     }
 	/// # }
-	/// assert!(klaw::history(Local(Rc::new(())), 0).check().is_ok());
+	/// assert!(klaw::history(Local { _shared: Rc::new(()) }, 0).check().is_ok());
 	/// ```
 	pub fn threads(self, n: NonZeroUsize) -> Histories<H, Safety> {
 		Histories {
