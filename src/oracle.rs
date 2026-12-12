@@ -1,0 +1,611 @@
+//! Safety verdicts checked against every small graph, independently of kla's search: a plain
+//! breadth-first walk of each graph's edge list orders its nodes, and the verdict, trace length,
+//! first excluded step, and counts each search mode must report follow from that order alone.
+
+use std::collections::HashMap;
+use std::fmt;
+use std::hash::{Hash, Hasher};
+use std::num::NonZeroUsize;
+use std::sync::Arc;
+
+use crate::{Bound, Checker, Disabled, Error, Exceeded, Explore, Machine, Safety, Stats, Trace, checker};
+
+/// Every ordered list of up to `EDGES` edges among `NODES` nodes, each emitting one of `TAGS`
+/// outputs, so lists cover refusals, self-loops, converging paths, parallel edges with
+/// different outputs, nodes with no edge out, and unreachable nodes.
+const NODES: u8 = 3;
+const EDGES: usize = 3;
+const TAGS: u8 = 2;
+/// The output whose step breaks the transition rule, where a graph sets that rule.
+const BAD: u8 = 1;
+/// Rules, goals, and bounds drawn for each graph.
+const VARIANTS: usize = 2;
+
+/// A graph and where its rules break, each mask holding a bit per node.
+struct Graph {
+	/// Each edge's source, target, and output, in the order the machine offers them.
+	edges: Vec<(u8, u8, u8)>,
+	invariant: u8,
+	quiet: u8,
+	/// Whether a step emitting [`BAD`] breaks the transition rule.
+	bad: bool,
+	goal: u8,
+	/// Whether the goal holds only where no edge leaves the node.
+	goal_quiet: bool,
+}
+
+fn bit(mask: u8, node: u8) -> bool {
+	mask >> node & 1 == 1
+}
+
+impl Graph {
+	/// The edges out of `node`, in order.
+	fn out(&self, node: u8) -> impl Iterator<Item = usize> + '_ {
+		self.edges
+			.iter()
+			.enumerate()
+			.filter(move |(_, edge)| edge.0 == node)
+			.map(|(index, _)| index)
+	}
+
+	fn stuck(&self, node: u8) -> bool {
+		self.out(node).next().is_none()
+	}
+
+	fn goal(&self, node: u8, quiet: bool) -> bool {
+		bit(self.goal, node) && (quiet || !self.goal_quiet)
+	}
+}
+
+/// A walk along a [`Graph`] from node 0, each event an edge's index; states are told apart by
+/// node alone, which a fingerprint matches without collisions.
+#[derive(Clone)]
+struct Walk {
+	at: u8,
+	graph: Arc<Graph>,
+}
+
+impl fmt::Debug for Walk {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		write!(f, "{}", self.at)
+	}
+}
+
+impl PartialEq for Walk {
+	fn eq(&self, other: &Self) -> bool {
+		self.at == other.at
+	}
+}
+
+impl Eq for Walk {}
+
+impl Hash for Walk {
+	fn hash<H: Hasher>(&self, hasher: &mut H) {
+		self.at.hash(hasher);
+	}
+}
+
+impl Machine for Walk {
+	type Event = usize;
+	type Output = u8;
+
+	fn step(&mut self, edge: usize, out: &mut Vec<u8>) -> Result<(), Disabled> {
+		let (from, to, tag) = self.graph.edges[edge];
+		if from != self.at {
+			return Err(Disabled);
+		}
+		self.at = to;
+		out.push(tag);
+		Ok(())
+	}
+
+	fn invariant(&self) -> Result<(), &'static str> {
+		if bit(self.graph.invariant, self.at) {
+			Err("invariant")
+		} else {
+			Ok(())
+		}
+	}
+}
+
+impl Explore for Walk {
+	fn events(&self, out: &mut Vec<usize>) {
+		out.extend(0..self.graph.edges.len());
+	}
+
+	fn transition(&self, _: &usize, _: &Self, out: &[u8]) -> Result<(), &'static str> {
+		if self.graph.bad && out == [BAD] {
+			Err("transition")
+		} else {
+			Ok(())
+		}
+	}
+
+	fn quiet(&self) -> Result<(), &'static str> {
+		if bit(self.graph.quiet, self.at) {
+			Err("quiet")
+		} else {
+			Ok(())
+		}
+	}
+}
+
+/// The reachable nodes in breadth-first order, each node's edges taken in order, with each
+/// node's distance from node 0 and the edge first reaching it.
+struct Order {
+	nodes: Vec<u8>,
+	depth: [usize; NODES as usize],
+	via: [Option<usize>; NODES as usize],
+}
+
+impl Order {
+	fn new(graph: &Graph) -> Self {
+		let mut order = Self {
+			nodes: vec![0],
+			depth: [0; NODES as usize],
+			via: [None; NODES as usize],
+		};
+		let mut next = 0;
+		while let Some(&node) = order.nodes.get(next) {
+			next += 1;
+			for edge in graph.out(node) {
+				let to = graph.edges[edge].1;
+				if !order.nodes.contains(&to) {
+					order.depth[to as usize] = order.depth[node as usize] + 1;
+					order.via[to as usize] = Some(edge);
+					order.nodes.push(to);
+				}
+			}
+		}
+		order
+	}
+
+	fn depth(&self, node: u8) -> usize {
+		self.depth[node as usize]
+	}
+
+	/// The edges first reaching `node`, from node 0.
+	fn path(&self, graph: &Graph, mut node: u8) -> Vec<usize> {
+		let mut path = Vec::new();
+		while let Some(edge) = self.via[node as usize] {
+			path.push(edge);
+			node = graph.edges[edge].0;
+		}
+		path.reverse();
+		path
+	}
+
+	fn position(&self, node: u8) -> usize {
+		self.nodes.iter().position(|&n| n == node).expect("reachable")
+	}
+
+	/// The counts of a search that expands the first `count` nodes and admits no other.
+	fn stats(&self, graph: &Graph, count: usize) -> Stats {
+		let admitted = &self.nodes[..count];
+		// After expanding the node at each position, the nodes admitted so far less those
+		// expanded wait in the queue.
+		let parents: Vec<usize> = self.nodes[1..]
+			.iter()
+			.map(|&node| self.position(graph.edges[self.via[node as usize].expect("reached")].0))
+			.collect();
+		let waiting = (0..count).map(|expanded| {
+			let admitted = 1 + parents.iter().filter(|&&parent| parent <= expanded).count();
+			admitted.min(count) - (expanded + 1)
+		});
+		Stats {
+			distinct: count,
+			generated: admitted.iter().map(|&node| graph.out(node).count()).sum(),
+			depth: self.depth(admitted[count - 1]),
+			queue: waiting.fold(1, usize::max),
+		}
+	}
+
+	/// The most nodes at one distance, which a passing search on several threads reports as
+	/// its queue.
+	fn widest(&self) -> usize {
+		let mut levels = [0; NODES as usize];
+		for &node in &self.nodes {
+			levels[self.depth(node)] += 1;
+		}
+		levels.into_iter().max().expect("a level")
+	}
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Limits {
+	states: Option<usize>,
+	depth: Option<usize>,
+}
+
+/// The nodes a bounded search admits, a prefix of the order, and the first step past them.
+struct Admitted {
+	count: usize,
+	past: Option<Past>,
+}
+
+struct Past {
+	bound: Bound,
+	/// The distance of the node the step leaves.
+	level: usize,
+	/// The path to the first node left out.
+	events: Vec<usize>,
+}
+
+impl Admitted {
+	/// What a search admits under `limits`, of which the state bound is not zero.
+	fn new(graph: &Graph, order: &Order, limits: Limits) -> Self {
+		let shallow = order
+			.nodes
+			.iter()
+			.filter(|&&node| limits.depth.is_none_or(|d| order.depth(node) <= d))
+			.count();
+		let count = shallow.min(limits.states.unwrap_or(usize::MAX));
+		let past = order.nodes.get(count).map(|&first| Past {
+			// A step past both bounds at once reports the state bound.
+			bound: match limits.states {
+				Some(n) if n == count => Bound::States(n),
+				_ => Bound::Depth(limits.depth.expect("a bound left the node out")),
+			},
+			level: order.depth(first) - 1,
+			events: order.path(graph, first),
+		});
+		Self { count, past }
+	}
+}
+
+/// What a search must report.
+#[derive(Debug)]
+enum Expected {
+	/// With the counts one thread reports, and the queue several do.
+	Pass {
+		stats: Stats,
+		widest: usize,
+	},
+	/// A shortest trace of `len` steps breaking one of `rules`.
+	Broken {
+		len: usize,
+		rules: Vec<&'static str>,
+	},
+	/// A shortest trace of `len` steps to a goal.
+	Found {
+		len: usize,
+	},
+	Unreachable,
+	/// Exactly this bound, these counts, and this path to the first node past the bound.
+	Exceeded {
+		bound: Bound,
+		stats: Stats,
+		events: Vec<usize>,
+	},
+}
+
+/// A state bound of zero leaves out the initial state, so nothing is checked.
+fn nothing_admitted() -> Expected {
+	Expected::Exceeded {
+		bound: Bound::States(0),
+		stats: Stats {
+			distinct: 0,
+			generated: 0,
+			depth: 0,
+			queue: 0,
+		},
+		events: Vec::new(),
+	}
+}
+
+fn exceeded(graph: &Graph, order: &Order, count: usize, past: Past) -> Expected {
+	Expected::Exceeded {
+		bound: past.bound,
+		stats: order.stats(graph, count),
+		events: past.events,
+	}
+}
+
+fn expect_check(graph: &Graph, order: &Order, limits: Limits) -> Expected {
+	if limits.states == Some(0) {
+		return nothing_admitted();
+	}
+	let Admitted { count, past } = Admitted::new(graph, order, limits);
+	// Each broken rule's trace length, and whether a step or new state breaks it rather than a
+	// quiet node.
+	let mut broken = Vec::new();
+	for &node in &order.nodes[..count] {
+		let depth = order.depth(node);
+		if bit(graph.invariant, node) {
+			broken.push((depth, true, "invariant"));
+		}
+		if graph.stuck(node) && bit(graph.quiet, node) {
+			broken.push((depth, false, "quiet"));
+		}
+		// Steps out of the level that passes a bound are checked, even into nodes left out;
+		// those out of a deeper level are not, as a node left out may break a rule sooner.
+		if past.as_ref().is_none_or(|past| depth <= past.level) {
+			for edge in graph.out(node) {
+				if graph.bad && graph.edges[edge].2 == BAD {
+					broken.push((depth + 1, true, "transition"));
+				}
+			}
+		}
+	}
+	if let Some(len) = broken.iter().map(|&(len, ..)| len).min() {
+		// At one length, a step out of the level above or a node it admits is checked before
+		// the level's quiet nodes.
+		let step = broken.iter().any(|&(l, step, _)| l == len && step);
+		let mut rules: Vec<_> = broken
+			.iter()
+			.filter(|&&(l, s, _)| l == len && s == step)
+			.map(|&(.., rule)| rule)
+			.collect();
+		rules.sort_unstable();
+		rules.dedup();
+		return Expected::Broken { len, rules };
+	}
+	match past {
+		Some(past) => exceeded(graph, order, count, past),
+		None => Expected::Pass {
+			stats: order.stats(graph, count),
+			widest: order.widest(),
+		},
+	}
+}
+
+fn expect_find(graph: &Graph, order: &Order, limits: Limits) -> Expected {
+	if limits.states == Some(0) {
+		return nothing_admitted();
+	}
+	let Admitted { count, past } = Admitted::new(graph, order, limits);
+	let found = order.nodes[..count]
+		.iter()
+		.filter(|&&node| graph.goal(node, graph.stuck(node)))
+		.map(|&node| order.depth(node))
+		.min();
+	match (found, past) {
+		(Some(len), _) => Expected::Found { len },
+		(None, Some(past)) => exceeded(graph, order, count, past),
+		(None, None) => Expected::Unreachable,
+	}
+}
+
+/// What a search reported.
+enum Got {
+	Pass(Stats),
+	Broken(&'static str, Trace<Walk>),
+	Found(Trace<Walk>),
+	Unreachable,
+	Exceeded(Exceeded<Walk>),
+}
+
+impl Got {
+	fn check(result: Result<Stats, Error<Walk>>) -> Self {
+		match result {
+			Ok(stats) => Self::Pass(stats),
+			Err(Error::Violation(violation)) => {
+				assert!(violation.cycle.is_none(), "a rule broken with a cycle");
+				Self::Broken(violation.rule, violation.trace)
+			}
+			Err(Error::Exceeded(exceeded)) => Self::Exceeded(exceeded),
+		}
+	}
+
+	fn find(result: Result<Option<Trace<Walk>>, Exceeded<Walk>>) -> Self {
+		match result {
+			Ok(Some(trace)) => Self::Found(trace),
+			Ok(None) => Self::Unreachable,
+			Err(exceeded) => Self::Exceeded(exceeded),
+		}
+	}
+}
+
+impl fmt::Debug for Got {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		match self {
+			Self::Pass(stats) => write!(f, "pass {stats:?}"),
+			Self::Broken(rule, trace) => write!(f, "{rule} {:?}", trace.events),
+			Self::Found(trace) => write!(f, "found {:?}", trace.events),
+			Self::Unreachable => write!(f, "unreachable"),
+			Self::Exceeded(exceeded) => write!(
+				f,
+				"{:?} {:?} {:?}",
+				exceeded.bound, exceeded.stats, exceeded.trace.events
+			),
+		}
+	}
+}
+
+/// Walk `trace` along the graph, checking each step is an edge out of the node it is at and
+/// that kla's replay reaches the same nodes with the edges' outputs; the node reached and the
+/// last edge taken.
+fn walk(graph: &Graph, trace: &Trace<Walk>) -> (u8, Option<usize>) {
+	assert_eq!(trace.init.at, 0);
+	let mut at = 0;
+	let steps = trace.replay().steps();
+	assert_eq!(steps.len(), trace.events.len());
+	for (&edge, step) in trace.events.iter().zip(&steps) {
+		let (from, to, tag) = graph.edges[edge];
+		assert_eq!(from, at, "edge {edge} does not leave {at}");
+		at = to;
+		assert_eq!((step.event, step.state.at, &step.outputs[..]), (edge, to, &[tag][..]));
+	}
+	(at, trace.events.last().copied())
+}
+
+/// Assert a search on several threads (`threaded`) or one reported `expected`.
+fn compare(graph: &Graph, expected: &Expected, got: Got, threaded: bool) {
+	match (expected, &got) {
+		(Expected::Pass { stats, widest }, Got::Pass(got)) => {
+			let queue = if threaded { *widest } else { stats.queue };
+			assert_eq!(*got, Stats { queue, ..*stats });
+		}
+		(Expected::Broken { len, rules }, Got::Broken(rule, trace)) => {
+			assert!(rules.contains(rule), "{rule} is not one of {rules:?}");
+			assert_eq!(trace.events.len(), *len, "not a shortest trace");
+			let (at, last) = walk(graph, trace);
+			let breaks = match *rule {
+				"invariant" => bit(graph.invariant, at),
+				"quiet" => graph.stuck(at) && bit(graph.quiet, at),
+				"transition" => last.is_some_and(|edge| graph.bad && graph.edges[edge].2 == BAD),
+				rule => panic!("unknown rule {rule}"),
+			};
+			assert!(breaks, "the trace does not break {rule}");
+		}
+		(Expected::Found { len }, Got::Found(trace)) => {
+			assert_eq!(trace.events.len(), *len, "not a shortest witness");
+			let (at, _) = walk(graph, trace);
+			assert!(graph.goal(at, graph.stuck(at)), "the goal does not hold at {at}");
+		}
+		(Expected::Unreachable, Got::Unreachable) => {}
+		(Expected::Exceeded { bound, stats, events }, Got::Exceeded(got)) => {
+			assert_eq!((got.bound, got.stats, &got.trace.events), (*bound, *stats, events));
+			walk(graph, &got.trace);
+		}
+		_ => panic!("got {got:?}"),
+	}
+}
+
+/// Every edge list over the graph's nodes and outputs, up to [`EDGES`] long.
+fn edge_lists() -> Vec<Vec<(u8, u8, u8)>> {
+	let kinds: Vec<_> = (0..NODES)
+		.flat_map(|from| (0..NODES).flat_map(move |to| (0..TAGS).map(move |tag| (from, to, tag))))
+		.collect();
+	let mut lists = vec![Vec::new()];
+	let mut last = lists.clone();
+	for _ in 0..EDGES {
+		last = last
+			.iter()
+			.flat_map(|list| {
+				kinds.iter().map(|&kind| {
+					let mut list = list.clone();
+					list.push(kind);
+					list
+				})
+			})
+			.collect();
+		lists.extend(last.iter().cloned());
+	}
+	lists
+}
+
+/// A label for the coverage tally.
+fn kind(expected: &Expected, past: bool) -> String {
+	let kind = match expected {
+		Expected::Pass { .. } => "pass".to_string(),
+		Expected::Broken { len: 0, rules } => format!("{} at 0", rules[0]),
+		Expected::Broken { rules, .. } => rules[0].to_string(),
+		Expected::Found { len: 0 } => "found at 0".to_string(),
+		Expected::Found { .. } => "found".to_string(),
+		Expected::Unreachable => "unreachable".to_string(),
+		// Always past a bound.
+		Expected::Exceeded { bound, .. } => return format!("{bound:?}").split('(').next().expect("a name").to_string(),
+	};
+	if past { format!("{kind} past a bound") } else { kind }
+}
+
+/// Every small graph with drawn rules, goals, and bounds: `check` and `find`, on one thread and
+/// on several each spreading a level over all of them, by fingerprint and exactly, report what
+/// the graph's breadth-first order says they must.
+#[test]
+fn safety_verdicts_match_tiny_graphs() {
+	let mut seed = 0x6a09_e667_f3bc_c908u64;
+	let mut next = move |bound: u64| {
+		seed ^= seed << 13;
+		seed ^= seed >> 7;
+		seed ^= seed << 17;
+		(seed % bound) as usize
+	};
+	let mut seen = HashMap::<String, usize>::new();
+	for edges in edge_lists() {
+		for _ in 0..VARIANTS {
+			let mut mask = |one_in: u64| {
+				(0..NODES)
+					.filter(|_| next(one_in) == 0)
+					.fold(0, |mask, node| mask | 1 << node)
+			};
+			let (invariant, quiet, goal) = (mask(5), mask(2), mask(3));
+			let graph = Arc::new(Graph {
+				edges: edges.clone(),
+				invariant,
+				quiet,
+				bad: next(2) == 0,
+				goal,
+				goal_quiet: next(2) == 0,
+			});
+			let limits = Limits {
+				states: (next(2) == 0).then(|| next(NODES as u64 + 1)),
+				depth: (next(2) == 0).then(|| next(NODES as u64)),
+			};
+			let order = Order::new(&graph);
+			let check = expect_check(&graph, &order, limits);
+			let find = expect_find(&graph, &order, limits);
+			let past = limits.states != Some(0) && Admitted::new(&graph, &order, limits).past.is_some();
+			*seen.entry(kind(&check, past)).or_default() += 1;
+			*seen.entry(format!("find {}", kind(&find, past))).or_default() += 1;
+
+			let goal = |walk: &Walk, quiet: bool| walk.graph.goal(walk.at, quiet);
+			for exact in [false, true] {
+				let one = || {
+					let mut one = checker(Walk {
+						at: 0,
+						graph: graph.clone(),
+					});
+					one.exact = exact;
+					one.bounds.states = limits.states;
+					one.bounds.depth = limits.depth;
+					one
+				};
+				let context = || format!("{:?} {limits:?} exact {exact}", graph_context(&graph));
+				let run = |threads: Option<usize>| {
+					let Some(threads) = threads else {
+						compare(&graph, &check, Got::check(one().check()), false);
+						compare(&graph, &find, Got::find(one().find(goal)), false);
+						return;
+					};
+					let many = || Checker {
+						searches: Safety {
+							threads: NonZeroUsize::new(threads).expect("threads"),
+							spread: 1,
+						},
+						..one().threads(NonZeroUsize::MIN)
+					};
+					compare(&graph, &check, Got::check(many().check()), true);
+					compare(&graph, &find, Got::find(many().find(goal)), true);
+				};
+				for threads in [None, Some(1), Some(3)] {
+					let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(threads)));
+					if let Err(panic) = result {
+						eprintln!("{threads:?} threads: {}", context());
+						std::panic::resume_unwind(panic);
+					}
+				}
+			}
+		}
+	}
+	for kind in [
+		"pass",
+		"invariant at 0",
+		"quiet at 0",
+		"invariant",
+		"transition",
+		"quiet",
+		"invariant past a bound",
+		"transition past a bound",
+		"quiet past a bound",
+		"States",
+		"Depth",
+		"find found at 0",
+		"find found",
+		"find unreachable",
+		"find found past a bound",
+		"find States",
+		"find Depth",
+	] {
+		assert!(seen.get(kind).is_some_and(|&n| n >= 10), "{kind}: {seen:?}");
+	}
+}
+
+/// A graph as its edges and rule masks, for a failure message.
+fn graph_context(graph: &Graph) -> String {
+	format!(
+		"edges {:?} invariant {:#b} quiet {:#b} bad {} goal {:#b} goal_quiet {}",
+		graph.edges, graph.invariant, graph.quiet, graph.bad, graph.goal, graph.goal_quiet
+	)
+}
