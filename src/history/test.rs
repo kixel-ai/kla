@@ -281,9 +281,9 @@ impl Oracle {
 
 	/// Whether `find` returned a shortest history its goal holds of, or exhaustion once there
 	/// is none.
-	fn expect_find<P: Probe>(&self, model: &P, got: &Result<Vec<u8>, Exhausted>) -> Result<(), String> {
+	fn expect_find<P: Probe>(&self, model: &P, got: &Result<Vec<u8>, Unreached>) -> Result<(), String> {
 		match (self.shortest(|_, judged| judged.goal), got) {
-			(None, Err(Exhausted { stats })) => {
+			(None, Err(Unreached { stats })) => {
 				let want = (self.accepted.len(), self.deepest());
 				if (stats.distinct, stats.depth) != want {
 					return Err(format!("expected {want:?} histories and depth, got {stats:?}"));
@@ -495,7 +495,7 @@ fn check<P: Probe>(model: P, depth: usize) -> (Result<Stats, Broken<u8>>, Log) {
 	)
 }
 
-fn find<P: Probe>(model: P, depth: usize) -> (Result<Vec<u8>, Exhausted>, Log) {
+fn find<P: Probe>(model: P, depth: usize) -> (Result<Vec<u8>, Unreached>, Log) {
 	let (model, log) = Recorded::new(model);
 	let result = history(model, depth).find(|model, observation| model.goal(observation));
 	(
@@ -575,7 +575,7 @@ fn verdicts_match_every_small_history() {
 				match &found {
 					Ok(events) if events.is_empty() => "found at 0".to_string(),
 					Ok(_) => "found".to_string(),
-					Err(_) => "exhausted".to_string(),
+					Err(_) => "unreached".to_string(),
 				},
 			);
 			let verdict = oracle.expect_find(&Tiny { seed }, &found).and_then(|()| match &found {
@@ -605,7 +605,7 @@ fn verdicts_match_every_small_history() {
 		"Deadlock",
 		"found at 0",
 		"found",
-		"exhausted",
+		"unreached",
 		"repeated offer",
 		"refusal",
 	] {
@@ -884,8 +884,8 @@ fn checks_the_empty_history_at_depth_zero() {
 			events: vec![]
 		})
 	);
-	let exhausted = history(Broke, 0).find(|_, ()| false).unwrap_err();
-	assert_eq!(exhausted.stats.distinct, 1);
+	let unreached = history(Broke, 0).find(|_, ()| false).unwrap_err();
+	assert_eq!(unreached.stats.distinct, 1);
 }
 
 #[test]
@@ -946,12 +946,12 @@ fn find_witnesses_a_broken_rule_and_goes_past_it() {
 			.len(),
 		5
 	);
-	let exhausted = history(Counter { limit: 2 }, 5)
+	let unreached = history(Counter { limit: 2 }, 5)
 		.find(|_, count| *count == 6)
 		.unwrap_err();
-	assert_eq!((exhausted.stats.distinct, exhausted.stats.depth), (6, 5));
+	assert_eq!((unreached.stats.distinct, unreached.stats.depth), (6, 5));
 	assert_eq!(
-		exhausted.to_string(),
+		unreached.to_string(),
 		"no history reaches the goal: checked 6 histories of up to 5 events"
 	);
 

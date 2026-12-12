@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check and time MoQ's history models against this checkout's kla, outside its dependency tree."""
+"""Check and time MoQ's history models against this checkout's klaw, outside its dependency tree."""
 
 import argparse
 import csv
@@ -129,9 +129,10 @@ def prepare(work):
 		with tarfile.open(fileobj=response, mode="r|gz") as tar:
 			tar.extractall(work, filter=source_file)
 	manifest = snapshot / "Cargo.toml"
-	# moq-net's own tests already use kla: point every use at this checkout.
+	# The pinned MoQ revision imports kla. Keep that name for its models only.
+	root = json.dumps(str(ROOT))
 	manifest.write_text(replace_once(
-		manifest.read_text(encoding="utf-8"), 'kla = "0.4.0"\n', f"kla = {{ path = {json.dumps(str(ROOT))} }}\n", "Cargo.toml",
+		manifest.read_text(encoding="utf-8"), 'kla = "0.4.0"\n', f'kla = {{ package = "klaw", path = {root} }}\n', "Cargo.toml",
 	), encoding="utf-8")
 	moq = snapshot / "rs" / "moq-net"
 	net = moq / "Cargo.toml"
@@ -156,13 +157,14 @@ def prepare(work):
 	ungate(model / "track.rs", '#[cfg(any(test, feature = "fuzz"))]\n', "impl Info {\n\t/// A millisecond track")
 
 	# A member of MoQ's workspace, so its crates inherit their settings and pinned lockfile.
-	runner = snapshot / "rs" / "kla-history-baseline"
+	runner = snapshot / "rs" / "klaw-history-baseline"
 	for name in ("src", "benches"):
 		shutil.copytree(HERE / name, runner / name)
 	(runner / "Cargo.toml").write_text(
-		'[package]\nname = "kla-history-baseline"\nversion = "0.0.0"\n'
+		'[package]\nname = "klaw-history-baseline"\nversion = "0.0.0"\n'
 		'edition = "2024"\npublish = false\n\n[dependencies]\n'
-		'kla = { workspace = true }\nmoq-net = { path = "../moq-net", features = ["async"] }\n\n'
+		f'klaw = {{ path = {root} }}\n'
+		'moq-net = { path = "../moq-net", features = ["async"] }\n\n'
 		f'[dev-dependencies]\nswole = {{ git = "https://github.com/kixel-ai/swole", rev = "{SWOLE}" }}\n\n'
 		'[[bench]]\nname = "replay"\nharness = false\n\n[lints]\n',
 		encoding="utf-8",
@@ -214,7 +216,7 @@ def main():
 	args = parser.parse_args()
 	if args.runs < 0:
 		parser.error("--runs must not be negative")
-	work = ROOT / ".tmp" / "kla-history-baseline"
+	work = ROOT / ".tmp" / "klaw-history-baseline"
 	work.mkdir(parents=True, exist_ok=True)
 	work = work.resolve()
 	runner = prepare(work)
@@ -240,7 +242,7 @@ def main():
 		report = work / f"swole-{run}.json"
 		command(
 			"nix", "run", f"github:kixel-ai/swole/{SWOLE}", "--", "bench", "--report", report,
-			"--", "-p", "kla-history-baseline", cwd=runner, env=env, stdout=sys.stderr,
+			"--", "-p", "klaw-history-baseline", cwd=runner, env=env, stdout=sys.stderr,
 		)
 		summarize(report, run, writer)
 		sys.stdout.flush()

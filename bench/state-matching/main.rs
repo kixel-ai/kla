@@ -4,7 +4,7 @@ mod send_credit;
 use std::num::NonZeroUsize;
 use std::time::Instant;
 
-use kla::{Explore, Fair, Machine, Property};
+use klaw::{Explore, Fair, Machine, Property};
 use moq_net::matching_spans::Spans;
 use send_credit::world::{Action, World, configs};
 
@@ -61,9 +61,9 @@ enum Search {
 fn measure<M: Fair + std::fmt::Debug + Send + Sync>(run: Run, model: M, property: Property<M>) {
 	let start = Instant::now();
 	let checker = if run.exact {
-		kla::checker(model).exact()
+		klaw::checker(model).exact()
 	} else {
-		kla::checker(model)
+		klaw::checker(model)
 	};
 	let stats = match run.search {
 		Search::Check => checker.check().unwrap(),

@@ -63,6 +63,11 @@ cargo test --locked --doc
 cargo run --locked --example history
 """
 
+[tests.site]
+tier = "gate"
+paths = ["site/", "assets/klaw.svg", "justfile"]
+run = "just site"
+
 # Reads every quest and root file it links.
 [tests.quest-check]
 tier = "gate"

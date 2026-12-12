@@ -1,0 +1,203 @@
+@font-face {
+	font-family: Space;
+	src: url(fonts/SpaceGrotesk.woff2) format("woff2");
+	font-weight: 300 700;
+	font-display: swap;
+}
+@font-face {
+	font-family: Jet;
+	src: url(fonts/JetBrainsMono.woff2) format("woff2");
+	font-weight: 100 800;
+	font-display: swap;
+}
+:root {
+	color-scheme: dark;
+	--bg: #090c19;
+	--text: #fffaee;
+	--dim: #b5b8cc;
+	--line: #272b43;
+	--orange: #ff8644;
+	--mint: #5cebc6;
+	--mono: Jet, monospace;
+	background: var(--bg);
+	color: var(--text);
+	font: 500 1rem/1.55 Space, system-ui, sans-serif;
+	-webkit-font-smoothing: antialiased;
+}
+* { box-sizing: border-box }
+::selection { background: #ffae71; color: var(--bg) }
+body, h1, h2, p { margin: 0 }
+button, a { color: inherit; font: inherit; cursor: pointer; transition: color .18s, background-color .18s, border-color .18s }
+a { text-decoration: none }
+button { padding: 0; border: none; background: none }
+:focus-visible { outline: 3px solid var(--mint); outline-offset: 5px }
+a:hover, button:hover { color: var(--mint) }
+button[hidden] { display: none }
+svg { width: 1.1em; height: 1.1em; flex: none }
+svg:not([fill]) { fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round }
+.symbols { display: none }
+
+.wrap { width: min(82%, 1180px); margin-inline: auto }
+.hero {
+	position: relative;
+	isolation: isolate;
+	overflow: hidden;
+	background: #090c1c;
+	--sky: clamp(1270px, 125vw, 1840px);
+	min-height: calc(var(--sky) * 280 / 720);
+	padding-bottom: 6.6rem;
+}
+.scene {
+	position: absolute;
+	z-index: -1;
+	bottom: 0;
+	left: 50%;
+	transform: translateX(-50%);
+	width: var(--sky);
+	aspect-ratio: 720/280;
+	background: url(night.png) center/100% 100% no-repeat;
+	image-rendering: pixelated;
+	mask-image: linear-gradient(transparent, black 15%);
+}
+.scene img {
+	position: absolute;
+	left: 57.3611%;
+	top: 28.5%;
+	image-rendering: auto;
+	filter: drop-shadow(0 .4rem .3rem #120d2655);
+	width: 22.3611%;
+	height: auto;
+}
+@media (min-width: 1840px) {
+	.scene { mask-image: linear-gradient(90deg, transparent, black 15% 85%, transparent) }
+}
+header, nav, nav a, .label, .actions, .primary, .text-link, footer { display: flex; align-items: center }
+header { justify-content: space-between; padding-top: 1.85rem }
+.brand img { display: block; width: 9rem; height: auto }
+nav { gap: clamp(1.5rem, 3vw, 3rem); font-size: 1rem; font-weight: 600 }
+nav a { gap: .28em }
+nav a svg { width: .88em; height: .88em }
+.github { gap: .58em; border: 1px solid #ffffff45; border-radius: .65rem; padding: .55rem 1.05rem; background: #10132899 }
+.github svg { width: 1.24rem; height: 1.24rem }
+.github:hover { border-color: var(--mint) }
+.intro { padding-top: clamp(4rem, 5vw, 5rem) }
+.label {
+	color: var(--mint);
+	text-transform: uppercase;
+	letter-spacing: .115em;
+	gap: .75em;
+	font: 700 .84rem/1.45 var(--mono);
+}
+.label svg { width: 1.3em; height: 1.3em }
+h1, h2 { font-weight: 700; letter-spacing: -.062em; text-wrap: balance }
+h1 { font-size: clamp(3.6rem, 5.55vw, 5.14rem); line-height: 1.04; margin: .24em 0 .28em }
+h1 span { color: var(--orange) }
+h2 span { color: var(--mint) }
+p { color: var(--dim); font-size: 1.14rem; text-wrap: pretty }
+.prompt {
+	width: min(49%, 35.5rem);
+	padding: 1.3rem 1.5rem;
+	border: 1px solid #42425e;
+	border-radius: 1rem;
+	background: linear-gradient(110deg, #161a30f5, #111426ed);
+	box-shadow: 0 10px 40px #090c1922;
+}
+#prompt {
+	color: #eeedf5;
+	font-size: clamp(1rem, 1.3vw, 1.14rem);
+	line-height: 1.55;
+	user-select: all;
+}
+.actions { margin-top: 1.2rem; gap: 1rem }
+.primary {
+	flex-shrink: 0;
+	border: 1px solid #ffa059;
+	border-radius: .6rem;
+	background: var(--orange);
+	color: #150f19;
+	gap: .65em;
+	padding: .75em 1.1em;
+	font-weight: 700;
+}
+.primary:hover { background: #ffab66; color: #150f19 }
+.actions > span { font-size: .9rem; color: var(--dim) }
+section { border-bottom: 1px solid var(--line); padding-block: 5.25rem }
+#how { padding-top: 3.25rem }
+h2 { font-size: clamp(2.3rem, 3.85vw, 3.45rem); line-height: 1.08; margin: .4em 0 }
+.text-link { gap: .55em; width: fit-content; color: var(--orange); margin-top: 1.3em; font-weight: 700 }
+ol { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4rem; list-style: none; margin: 3.5rem 0 0; padding: 0 }
+li svg { width: 5rem; height: 3rem; color: var(--mint) }
+li circle { fill: var(--bg) }
+li .end { stroke: var(--orange); stroke-width: 3 }
+h3 { letter-spacing: -.035em; font-size: 1.55rem; margin: 1rem 0 .5rem }
+li p { font-size: 1.075rem }
+.intro-text { max-width: 48rem }
+strong { color: var(--text) }
+#benchmarks { display: grid; grid-template-columns: 1fr 42%; column-gap: 9%; align-items: center }
+table { width: 100%; border-collapse: collapse; text-align: right; font-size: 1.1rem }
+th, td { padding: .8rem 0; border-bottom: 1px solid var(--line) }
+th:first-child { text-align: left }
+thead { color: var(--dim); font-size: .95rem }
+td { font-family: var(--mono) }
+tbody tr:first-child { color: var(--mint) }
+.method { grid-column: 1 / -1; margin-top: 2rem; max-width: 56rem; font-size: .95rem }
+details { padding-block: 1.5rem; border-bottom: 1px solid var(--line) }
+summary { cursor: pointer; font-weight: 700; font-size: 1.1rem }
+summary::marker { color: var(--mint) }
+details p { max-width: 50rem; margin-top: 1rem; font-size: 1rem }
+footer { gap: 2rem; padding-block: 2rem; color: var(--dim) }
+footer .brand { margin-right: auto }
+footer img { max-width: 5.5rem }
+@media (min-width: 901px) and (max-width: 1150px) {
+	.wrap { width: 88% }
+	.actions { font-size: .9rem; gap: .7em }
+	.scene { left: 52% }
+	.prompt { width: 53% }
+	ol { gap: 2.5rem }
+}
+@media (max-width: 900px) {
+	.wrap { width: min(88%, 40rem) }
+	.hero { --sky: 165vw; padding-bottom: calc(var(--sky) * .32); min-height: 0 }
+	.scene { transform: translateX(-68.47%); mask-image: linear-gradient(transparent 8%, black 24%) }
+	header { padding-top: 1.4rem }
+	nav { gap: 1.35rem }
+	nav a:first-child, nav a:nth-child(2) { display: none }
+	.intro { padding-top: 3.2rem; text-align: center }
+	h1 { font-size: clamp(2.5rem, 9.9vw, 4.4rem); margin-block: .35em }
+	.intro .label, .actions { justify-content: center }
+	.prompt { width: min(100%, 34rem); margin: auto; text-align: left }
+	.actions { margin-top: 1.55rem }
+	#benchmarks { display: block }
+	table { margin-top: 1.5rem }
+	section, #how { padding-block: 4rem }
+	ol { grid-template-columns: auto; gap: 2rem; margin-top: 2.5rem }
+	li { display: grid; grid-template-columns: 4.6rem 1fr; gap: .5rem 1.35rem }
+	li p { grid-column: 2 }
+	h3 { margin: 0; align-self: center }
+}
+@media (max-width: 590px) {
+	.brand img { width: min(29vw, 7rem) }
+	nav { gap: 1rem; font-size: .91rem }
+	.github { padding: .43em .8em }
+	.label { font-size: .75rem }
+	.intro { padding-top: 2.7rem }
+	.prompt { padding: 1.1rem }
+	.actions { margin-top: 1rem; flex-direction: column; gap: 0 }
+	.actions > span:not(:empty) { margin-top: .7rem }
+	.primary { justify-content: center; width: 100%; min-height: 3rem }
+	.actions > span { font-size: .85rem }
+	p, li p { font-size: 1.025rem }
+	li { display: block }
+	h3 { margin: .4rem 0 }
+	.hero { --sky: 218vw }
+	h1 { font-size: clamp(2rem, 10.5vw, 3.7rem) }
+	section, #how { padding-block: 3.25rem }
+	h2 { font-size: clamp(2rem, 8.6vw, 2.6rem) }
+	table { font-size: clamp(.8rem, 3.7vw, 1rem) }
+	thead { font-size: .85rem }
+	footer { gap: 1.1rem; font-size: .9rem }
+	footer img { max-width: 4.3rem }
+}
+@media (prefers-reduced-motion: no-preference) {
+	html { scroll-behavior: smooth }
+}

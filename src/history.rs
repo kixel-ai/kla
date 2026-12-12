@@ -42,7 +42,7 @@ pub trait History {
 /// [`check`](Histories::check) or [`find`](Histories::find).
 ///
 /// ```
-/// use kla::{Disabled, History};
+/// use klaw::{Disabled, History};
 ///
 /// /// A stack holding at most `cap` items, whose pushes never check the cap.
 /// struct Stack {
@@ -83,20 +83,20 @@ pub trait History {
 ///
 /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// // Every history of up to two operations: [], [Push], [Push, Push], and [Push, Pop].
-/// let stats = kla::history(Stack { cap: 2 }, 2).check()?;
+/// let stats = klaw::history(Stack { cap: 2 }, 2).check()?;
 /// assert_eq!(stats.distinct, 4);
 ///
 /// // A shortest history filling the stack, read against the model's own cap.
-/// let full = kla::history(Stack { cap: 2 }, 2).find(|stack, len| *len == stack.cap)?;
+/// let full = klaw::history(Stack { cap: 2 }, 2).find(|stack, len| *len == stack.cap)?;
 /// assert_eq!(full, [Op::Push, Op::Push]);
 ///
 /// // Three operations overfill it.
-/// let broken = kla::history(Stack { cap: 2 }, 3).check().unwrap_err();
+/// let broken = klaw::history(Stack { cap: 2 }, 3).check().unwrap_err();
 /// assert_eq!(broken.rule, "WithinCap");
 /// assert_eq!(broken.events, [Op::Push, Op::Push, Op::Push]);
 ///
 /// // Two operations never reach three items.
-/// let missing = kla::history(Stack { cap: 2 }, 2).find(|_, len| *len == 3);
+/// let missing = klaw::history(Stack { cap: 2 }, 2).find(|_, len| *len == 3);
 /// assert_eq!(missing.unwrap_err().stats.distinct, 4);
 /// # Ok(())
 /// # }
@@ -135,16 +135,18 @@ impl<H: History> Histories<H> {
 	}
 
 	/// A shortest accepted history with at most the depth's events whose observation `goal`
-	/// holds of, the first offered of those, or [`Exhausted`] once every one is checked
+	/// holds of, the first offered of those, or [`Unreached`] once every one is checked
 	/// without it. `goal` also receives the model, so it can ask about any rule, broken or not:
-	/// rules are not checked, so the search goes on past a broken one or a deadlock.
+	/// rules are not checked, so the search goes on past a broken one or a deadlock. Unlike
+	/// [`Checker::find`](crate::Checker::find), a history search has no inconclusive outcome, so
+	/// a missing witness is the `Err`.
 	///
 	/// # Panics
 	///
 	/// As [`check`](Histories::check).
-	pub fn find(self, goal: impl Fn(&H, &H::Observation) -> bool) -> Result<Vec<H::Event>, Exhausted> {
+	pub fn find(self, goal: impl Fn(&H, &H::Observation) -> bool) -> Result<Vec<H::Event>, Unreached> {
 		match search(&self.model, self.depth, Some(goal)) {
-			Outcome::Complete(stats) => Err(Exhausted { stats }),
+			Outcome::Complete(stats) => Err(Unreached { stats }),
 			Outcome::Found(events) => Ok(events),
 			Outcome::Broken(..) => unreachable!("rules are not checked"),
 		}
@@ -179,12 +181,12 @@ impl<E: fmt::Debug> std::error::Error for Broken<E> {}
 /// its goal.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Exhausted {
+pub struct Unreached {
 	/// What the search covered, as [`check`](Histories::check) counts it.
 	pub stats: Stats,
 }
 
-impl fmt::Display for Exhausted {
+impl fmt::Display for Unreached {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		write!(
 			f,
@@ -194,7 +196,7 @@ impl fmt::Display for Exhausted {
 	}
 }
 
-impl std::error::Error for Exhausted {}
+impl std::error::Error for Unreached {}
 
 /// How a search ended.
 enum Outcome<E> {

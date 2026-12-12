@@ -7,8 +7,8 @@ use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use kla::{Disabled, Explore, History, Machine};
-use kla_history_baseline::{
+use klaw::{Disabled, Explore, History, Machine};
+use klaw_history_baseline::{
 	Case, Counters, Model, Replayed, SEARCHES, Search, Tree, Variant, Verdict, Visit, VisitHistory, cases,
 	gaps_replayed, run, search, search_history, spans_replayed,
 };
@@ -276,7 +276,7 @@ impl<M: Model> Model for Recorded<M> {
 	}
 }
 
-/// Check `root` with kla, recording it, and return what it saw beside the stats.
+/// Check `root` with klaw, recording it, and return what it saw beside the stats.
 fn recorded<M: Model>(root: M, exact: bool, mutation: Option<Mutation<M::Event>>) -> (Verdict, Log) {
 	let log = Arc::new(Mutex::new(Log::default()));
 	let root = Recorded {
@@ -289,7 +289,7 @@ fn recorded<M: Model>(root: M, exact: bool, mutation: Option<Mutation<M::Event>>
 	(verdict, log)
 }
 
-/// A history `model`, recording what kla's history search asks of it. It checks each accepted
+/// A history `model`, recording what klaw's history search asks of it. It checks each accepted
 /// history's rules as it replays, outside the search, so the log holds them even where the
 /// search stops before asking.
 #[derive(Debug)]
@@ -348,7 +348,7 @@ impl<H: Replayed> Replayed for RecordedHistory<H> {
 	}
 }
 
-/// Search `root` with kla's history search, recording it, and return what it saw beside the
+/// Search `root` with klaw's history search, recording it, and return what it saw beside the
 /// verdict.
 fn recorded_history<H: Replayed>(root: H, depth: usize, search: Search) -> (Verdict, Log) {
 	let log = Arc::new(Mutex::new(Log::default()));
@@ -388,7 +388,7 @@ impl VisitHistory for CompareHistory<'_> {
 			}
 		}
 		if let Some(diff) = log.diff(self.want) {
-			panic!("kla's history check differs from the enumeration:\n{diff}");
+			panic!("klaw's history check differs from the enumeration:\n{diff}");
 		}
 	}
 }
@@ -425,7 +425,7 @@ impl Visit for Compare<'_> {
 			"a tree has one way into each history"
 		);
 		if let Some(diff) = log.diff(self.want) {
-			panic!("kla's check differs from the enumeration:\n{diff}");
+			panic!("klaw's check differs from the enumeration:\n{diff}");
 		}
 	}
 }

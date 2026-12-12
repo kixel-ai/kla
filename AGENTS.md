@@ -1,4 +1,4 @@
-kla is an exhaustive, breadth-first model checker for pure Rust state machines, checking safety invariants, transition rules, deadlocks, witnesses, and liveness under weak and strong fairness. See [README.md](README.md) and [quest/README.md](quest/README.md).
+klaw is an exhaustive, breadth-first model checker for pure Rust state machines, checking safety invariants, transition rules, deadlocks, witnesses, and liveness under weak and strong fairness. See [README.md](README.md) and [quest/README.md](quest/README.md).
 
 # Required
 

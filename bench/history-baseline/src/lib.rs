@@ -1,11 +1,11 @@
-//! The workloads: MoQ's history models, as written and keeping `step`'s verdict, searched by kla's
+//! The workloads: MoQ's history models, as written and keeping `step`'s verdict, searched by klaw's
 //! graph checker, and as history models searched by its history checker.
 
 use std::fmt;
 use std::hash::Hash;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use kla::{Explore, History, Stats};
+use klaw::{Explore, History, Stats};
 use moq_net::{gaps_model as gaps, spans_model as spans};
 
 /// A history model: a state is the calls it accepted, replayed through MoQ's real producers.
@@ -17,7 +17,7 @@ pub trait Model: Explore<Event: Copy + Eq + Hash + Send + Sync> + fmt::Debug + S
 	fn counters() -> Counters;
 }
 
-/// A history model: the root model, whose calls kla's history search replays through MoQ's real
+/// A history model: the root model, whose calls klaw's history search replays through MoQ's real
 /// producers.
 pub trait Replayed: History<Event: Copy + Eq + Hash + fmt::Debug> + fmt::Debug {
 	/// The module's step attempts, accepted steps, and replays so far.
@@ -164,14 +164,14 @@ pub enum Variant {
 	Original,
 	/// `step`'s one replay also decides the rules, kept beside the history.
 	Retained,
-	/// kla's history search: one replay a call both accepts it and decides the rules, and
+	/// klaw's history search: one replay a call both accepts it and decides the rules, and
 	/// histories are kept as a tree rather than matched.
 	History,
 }
 
 impl Variant {
 	pub const ALL: [Variant; 3] = [Variant::Original, Variant::Retained, Variant::History];
-	/// The variants kla's graph checker searches.
+	/// The variants klaw's graph checker searches.
 	pub const GRAPH: [Variant; 2] = [Variant::Original, Variant::Retained];
 
 	fn name(self) -> &'static str {
@@ -270,15 +270,15 @@ pub struct Outcome {
 /// Search from `root`, as a case does.
 pub fn search<M: Model>(root: M, search: Search, exact: bool) -> Verdict {
 	let checker = if exact {
-		kla::checker(root).exact()
+		klaw::checker(root).exact()
 	} else {
-		kla::checker(root)
+		klaw::checker(root)
 	};
 	let calls = |events: &[M::Event]| events.iter().map(|event| format!("{event:?}")).collect();
 	match search {
 		Search::Check => match checker.check() {
 			Ok(stats) => Verdict::Pass(stats),
-			Err(kla::Error::Violation(violation)) if violation.cycle.is_none() => {
+			Err(klaw::Error::Violation(violation)) if violation.cycle.is_none() => {
 				Verdict::Broken(violation.rule, calls(&violation.trace.events))
 			}
 			Err(err) => panic!("unexpected verdict: {err:?}"),
@@ -291,10 +291,10 @@ pub fn search<M: Model>(root: M, search: Search, exact: bool) -> Verdict {
 	}
 }
 
-/// Search every history of `root` up to `depth` calls with kla's history search, as a case does.
+/// Search every history of `root` up to `depth` calls with klaw's history search, as a case does.
 pub fn search_history<H: Replayed>(root: H, depth: usize, search: Search) -> Verdict {
 	let calls = |events: &[H::Event]| events.iter().map(|event| format!("{event:?}")).collect();
-	let histories = kla::history(root, depth);
+	let histories = klaw::history(root, depth);
 	match search {
 		Search::Check => match histories.check() {
 			Ok(stats) => Verdict::Pass(stats),
@@ -302,7 +302,7 @@ pub fn search_history<H: Replayed>(root: H, depth: usize, search: Search) -> Ver
 		},
 		Search::Find(rule) => match histories.find(|model, observation| model.invariant(observation) == Err(rule)) {
 			Ok(events) => Verdict::Found(calls(&events)),
-			Err(exhausted) => panic!("no history breaks {rule}: {exhausted}"),
+			Err(unreached) => panic!("no history breaks {rule}: {unreached}"),
 		},
 	}
 }

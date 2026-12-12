@@ -1,10 +1,10 @@
 //! When to check histories rather than states.
 //!
-//! A graph search, [`kla::checker`], steps a `Clone + Eq + Hash` state and matches equal states,
+//! A graph search, [`klaw::checker`], steps a `Clone + Eq + Hash` state and matches equal states,
 //! so shared states are checked once and cycles end. It also checks transition rules and
 //! liveness. Choose it whenever the production object can be the state.
 //!
-//! A history search, [`kla::history`], needs none of that. It replays each candidate sequence of
+//! A history search, [`klaw::history`], needs none of that. It replays each candidate sequence of
 //! events on a fresh production object and checks what that replay observed. Choose it when the
 //! object cannot be cloned or compared, such as one holding channels, tasks, or sockets, and a
 //! bound on the number of events defines the model. It never merges histories, so it replays
@@ -15,7 +15,7 @@
 
 use std::sync::mpsc::{TryRecvError, TrySendError, sync_channel};
 
-use kla::{Disabled, History};
+use klaw::{Disabled, History};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Op {
@@ -76,12 +76,12 @@ impl History for Channel {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-	let stats = kla::history(Channel { capacity: 2 }, 6).check()?;
+	let stats = klaw::history(Channel { capacity: 2 }, 6).check()?;
 	println!("Fifo holds on all {} histories of up to 6 operations", stats.distinct);
 
 	// A shortest history that received a value and then filled the channel again, against the
 	// model's own capacity.
-	let refilled = kla::history(Channel { capacity: 2 }, 6)
+	let refilled = klaw::history(Channel { capacity: 2 }, 6)
 		.find(|channel, seen| !seen.received.is_empty() && seen.sent.len() - seen.received.len() == channel.capacity)?;
 	println!("refilled after {refilled:?}");
 	assert_eq!(refilled.len(), 4);

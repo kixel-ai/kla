@@ -1,8 +1,8 @@
-// Appended by kla's history baseline (bench/history-baseline/run.py) after retained.rs, with
+// Appended by klaw's history baseline (bench/history-baseline/run.py) after retained.rs, with
 // `MODEL` naming the model.
 
-/// [`MODEL`] as kla's history search takes it: the root model, whose configuration every call
-/// reads, while kla keeps the history.
+/// [`MODEL`] as klaw's history search takes it: the root model, whose configuration every call
+/// reads, while klaw keeps the history.
 #[derive(Debug)]
 pub struct Replayed(MODEL);
 
@@ -21,6 +21,7 @@ impl Replayed {
 	}
 }
 
+// MoQ at the pinned revision names its klaw dependency `kla`.
 impl kla::History for Replayed {
 	type Event = Op;
 	type Observation = Observation;
