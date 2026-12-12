@@ -53,7 +53,7 @@ Medians of three single-worker safety checks on Linux. kla 0.4.0 timed the in-pr
 
 [Media over QUIC](https://github.com/moq-dev/moq) checks [subscription changes][ranges] against the
 same Rust functions it ships. Its [session tests][session] replay short event histories on a fresh
-publisher and subscriber, so they can check delivery without copying a live connection.
+connection to check that the reader accounts for every group it’s owed.
 
 [ranges]: https://github.com/moq-dev/moq/blob/c0dfa0d0d4f64f553494a65218b3a376cc679d05/rs/moq-net/src/lite/bounds_tests.rs
 [session]: https://github.com/moq-dev/moq/blob/c0dfa0d0d4f64f553494a65218b3a376cc679d05/rs/moq-net/src/lite/accounting_model.rs
