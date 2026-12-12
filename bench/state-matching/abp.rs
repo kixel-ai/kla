@@ -86,7 +86,7 @@ impl<const N: usize, const C: usize> Abp<N, C> {
 /// An event on one link, by its index.
 pub type Event = (usize, Step);
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Step {
 	Send,
 	Receive,
