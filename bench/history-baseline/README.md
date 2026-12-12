@@ -82,8 +82,8 @@ in its own process by wall clock, on an Apple M5 Pro under macOS 27.2.1 with Rus
 klaw at `6b1c143`, the history search merged onto
 [check-quiet-early](https://github.com/kixel-ai/klaw/pull/14). Every run checked the listings
 above. See the individual runs in
-[results.csv](results.csv). Step attempts, accepted steps, and replays are the same in every
-run, and match `counts.txt`.
+[results.csv](results.csv), recorded before the threaded searches were added. Step attempts,
+accepted steps, and replays are the same in every run, and match `counts.txt`.
 
 | Search | Variant | Attempts | Accepted | Replays | ms, 128-bit / exact | Peak heap KiB, 128-bit / exact |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
@@ -206,15 +206,15 @@ and 8 threads, `-t2` to `-t8`, beside two measures of what threads can gain with
 split over that many threads claiming 16 at a time, and `spawn` starts and joins that many
 threads doing nothing, as the search does once a level. [compare.rs](src/bin/compare.rs) checks
 every threaded passing check against the enumeration as it checks one thread's, each threaded
-`find` and failing `check` returns the same calls, and no threaded search replays a history
-twice. A threaded search that stops may replay histories past its verdict, so how many varies
+`find` and failing `check` returns the same calls, and no threaded search replays a history,
+accepted or refused, twice. A threaded search that stops may replay histories past its verdict, so how many varies
 from run to run, and `counts.txt` lists one thread's alone.
 
 Each search, replays alone, and spawn ran five times on the host above at `7105b99`, with
 [threads.csv](threads.csv) holding every run. Other agents' builds loaded the host during them,
 up to 50 runnable processes on its 15 cores, which slowed some runs of each case up to six-fold.
 Load only adds time, so the table takes the fastest of the five. The one-thread runs match the
-quiet runs in [Results](#results) within 9%.
+quiet runs in [Results](#results) within 10%.
 
 | Search | Threads | ms | CPU ms | Peak heap KiB | Replays |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -267,9 +267,9 @@ clock reads stay about as often. Built with mimalloc, which keeps a heap per thr
 | Search | 1 thread | 2 | 4 | 8 |
 | --- | ---: | ---: | ---: | ---: |
 | `spans` check, ms | 85.8 | 60.4 | 46.1 | 30.8 |
-| `spans` replays alone, ms | 76.8 | 49.1 | 29.0 | 27.3 |
+| `spans` replays alone, ms | 76.8 | 49.1 | 28.9 | 27.3 |
 | `gaps` check, ms | 24.7 | 11.7 | 6.2 | 5.8 |
-| `gaps` replays alone, ms | 21.3 | 11.7 | 8.0 | 4.5 |
+| `gaps` replays alone, ms | 21.3 | 11.7 | 8.0 | 4.4 |
 | `overlap` check, failing, ms | 1.44 | 1.09 | 0.87 | 0.88 |
 
 The gap check runs 4.2 times as fast on eight threads, two threads gain rather than lose, and
@@ -303,7 +303,9 @@ From the repository root on Linux or macOS, with Nix for swole's runner:
 quest gate nix develop --command python3 bench/history-baseline/run.py > bench/history-baseline/results.csv
 ```
 
-The threaded section's runs, and the same with mimalloc:
+The default run also times the threaded searches, whose stopping searches replay a different
+number of histories each run, and the threaded replays and spawns. The threaded section's runs
+alone, and the same with mimalloc:
 
 ```sh
 quest gate nix develop --command python3 bench/history-baseline/run.py --benchmarks '::(replay_|spawn|search\[.*-history)' > bench/history-baseline/threads.csv

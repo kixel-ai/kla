@@ -21,7 +21,8 @@ struct Log {
 	histories: BTreeMap<String, Checked>,
 	/// Each history and the call it refused.
 	disabled: BTreeSet<(String, String)>,
-	/// Histories `invariant` was asked about more than once.
+	/// Histories `invariant` was asked about more than once, or a history search replayed more
+	/// than once.
 	rechecked: BTreeSet<String>,
 	/// The model's counters each time a search checked the root, as each search starts.
 	roots: Vec<Counters>,
@@ -331,7 +332,9 @@ impl<H: Replayed> History for RecordedHistory<H> {
 			}
 			Err(Disabled) => {
 				let (last, before) = history.split_last().expect("the empty history replays");
-				log.disabled.insert((format(before), format!("{last:?}")));
+				if !log.disabled.insert((format(before), format!("{last:?}"))) {
+					log.rechecked.insert(format(history));
+				}
 			}
 		}
 		result

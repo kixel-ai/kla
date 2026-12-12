@@ -148,7 +148,8 @@ where
 	/// [`Observation`](History::Observation) need not be `Send`, but the model must be `Sync`, its
 	/// events `Send + Sync`, and a [`find`](Histories::find) goal `Sync`. Replays run on threads
 	/// the search starts, so they must not rely on the caller's thread-local state, such as an
-	/// entered async runtime.
+	/// entered async runtime. The threads get Rust's default stack size, which `RUST_MIN_STACK`
+	/// raises for a replay that recurses deeply.
 	///
 	/// Threads pay where replays dominate a long search. On MoQ's models, a passing check of
 	/// 100 ms took half as long on eight threads, for nearly four times the CPU, while two threads
