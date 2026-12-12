@@ -15,6 +15,10 @@
 //! the weak and strong fairness a [`Fair`] machine promises its events, and returns a lasso,
 //! a stem and a cycle repeated forever, for the first one broken.
 //!
+//! A model whose state is the events it accepted, such as production code replayed from
+//! scratch that cannot be cloned or hashed, implements [`History`] instead, and
+//! [`history`] checks every such history up to a depth, exactly, with no state matching.
+//!
 //! The checker needs only `Clone + Eq + Hash` state, so the machine production runs, with
 //! `Vec`, `BTreeMap`, and `u64` fields, checks as it is. The environment bounds the
 //! search: offer events that keep the reachable states finite, such as a cap on
@@ -98,12 +102,14 @@
 
 #![doc(test(attr(deny(warnings))))]
 
+mod history;
 mod liveness;
 mod matching;
 #[cfg(test)]
 mod oracle;
 mod parallel;
 
+pub use history::{Broken, Histories, History, Unreached, history};
 pub use liveness::{Fair, Property};
 
 use std::collections::VecDeque;

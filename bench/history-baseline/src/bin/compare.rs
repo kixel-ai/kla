@@ -7,10 +7,10 @@ use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use klaw::{Disabled, Explore, Machine};
+use klaw::{Disabled, Explore, History, Machine};
 use klaw_history_baseline::{
-	Case, Counters, Model, SEARCHES, Search, Tree, Variant, Verdict, Visit, cases, gaps_replayed, run, search,
-	spans_replayed,
+	Case, Counters, Model, Replayed, SEARCHES, Search, Tree, Variant, Verdict, Visit, VisitHistory, cases,
+	gaps_replayed, run, search, search_history, spans_replayed,
 };
 
 /// What one enumeration of a tree saw, keyed by each history's formatted calls.
@@ -26,6 +26,10 @@ struct Log {
 	roots: Vec<Counters>,
 	/// The model's counters once a history first broke a rule.
 	broken: Option<Counters>,
+	/// `invariant` calls a history search made.
+	invariants: usize,
+	/// Histories a history search extended by an accepted call.
+	extended: BTreeSet<String>,
 }
 
 /// What the rules said of one history.
@@ -285,6 +289,110 @@ fn recorded<M: Model>(root: M, exact: bool, mutation: Option<Mutation<M::Event>>
 	(verdict, log)
 }
 
+/// A history `model`, recording what klaw's history search asks of it. It checks each accepted
+/// history's rules as it replays, outside the search, so the log holds them even where the
+/// search stops before asking.
+#[derive(Debug)]
+struct RecordedHistory<H: Replayed> {
+	model: H,
+	log: Arc<Mutex<Log>>,
+}
+
+impl<H: Replayed> History for RecordedHistory<H> {
+	type Event = H::Event;
+	type Observation = H::Observation;
+
+	fn events(&self, history: &[H::Event], out: &mut Vec<H::Event>) {
+		self.model.events(history, out);
+	}
+
+	fn replay(&self, history: &[H::Event]) -> Result<H::Observation, Disabled> {
+		let result = self.model.replay(history);
+		let mut log = self.log.lock().unwrap();
+		match &result {
+			Ok(observation) => {
+				let invariant = self.model.invariant(observation);
+				let checked = Checked {
+					calls: history.len(),
+					invariant: verdict(invariant),
+					quiet: None,
+				};
+				let key = format(history);
+				if log.histories.insert(key.clone(), checked).is_some() {
+					log.rechecked.insert(key);
+				}
+				if invariant.is_err() && log.broken.is_none() {
+					log.broken = Some(H::counters());
+				}
+				if let Some((_, before)) = history.split_last() {
+					log.extended.insert(format(before));
+				}
+			}
+			Err(Disabled) => {
+				let (last, before) = history.split_last().expect("the empty history replays");
+				log.disabled.insert((format(before), format!("{last:?}")));
+			}
+		}
+		result
+	}
+
+	fn invariant(&self, observation: &H::Observation) -> Result<(), &'static str> {
+		self.log.lock().unwrap().invariants += 1;
+		self.model.invariant(observation)
+	}
+}
+
+impl<H: Replayed> Replayed for RecordedHistory<H> {
+	fn counters() -> Counters {
+		H::counters()
+	}
+}
+
+/// Search `root` with klaw's history search, recording it, and return what it saw beside the
+/// verdict.
+fn recorded_history<H: Replayed>(root: H, depth: usize, search: Search) -> (Verdict, Log) {
+	let log = Arc::new(Mutex::new(Log::default()));
+	let root = RecordedHistory {
+		model: root,
+		log: log.clone(),
+	};
+	let verdict = search_history(root, depth, search);
+	let log = log.lock().unwrap().clone();
+	(verdict, log)
+}
+
+/// A passing history check of a tree, recorded and compared with `want`.
+struct CompareHistory<'a> {
+	want: &'a Log,
+}
+
+impl VisitHistory for CompareHistory<'_> {
+	type Output = ();
+
+	fn visit<H: Replayed>(self, root: H, depth: usize) {
+		let (verdict, mut log) = recorded_history(root, depth, Search::Check);
+		let Verdict::Pass(stats) = verdict else {
+			panic!("expected a pass, got {verdict:?}");
+		};
+		assert_eq!(stats.distinct, self.want.histories.len(), "{stats:?}");
+		assert_eq!(
+			log.invariants,
+			self.want.histories.len(),
+			"each history's rules checked once"
+		);
+		// A complete search offered every call, so a history no accepted call extends is quiet:
+		// accepted at the depth, a deadlock short of it.
+		for (history, checked) in &mut log.histories {
+			if !log.extended.contains(history) {
+				checked.quiet = Some(if checked.calls == depth { "ok" } else { "Deadlock" }.to_string());
+			}
+		}
+		if let Some(diff) = log.diff(self.want) {
+			panic!("klaw's history check differs from the enumeration:\n{diff}");
+		}
+	}
+}
+
 /// The brute-force enumeration of a tree in the variant MoQ wrote.
 struct Enumerate;
 
@@ -387,6 +495,29 @@ impl Visit for Phases {
 	}
 }
 
+/// Split a history check that stops into its search before and after a history first broke a
+/// rule. It returns the calls it replayed, so it neither searches again nor replays a trace.
+struct HistoryPhases;
+
+impl VisitHistory for HistoryPhases {
+	type Output = String;
+
+	fn visit<H: Replayed>(self, root: H, depth: usize) -> String {
+		let start = H::counters();
+		let (verdict, log) = recorded_history(root, depth, Search::Check);
+		let end = H::counters();
+		let (Verdict::Broken(..), Some(broken)) = (&verdict, log.broken) else {
+			panic!("expected a broken rule, got {verdict:?}");
+		};
+		let row = |phase: &str, c: Counters| format!("{phase}\t{}\t{}\t{}\n", c.attempts, c.accepted, c.replays);
+		[
+			row("search, to the broken rule", broken - start),
+			row("search, after it", end - broken),
+		]
+		.concat()
+	}
+}
+
 /// Lose coverage on purpose and show the comparison notices.
 fn mutated(want: &Log) {
 	use moq_net::spans_model::{Op, Retained, Spans};
@@ -462,7 +593,10 @@ fn main() {
 		{
 			let Case { variant, exact, .. } = case;
 			if search == Search::Check && tree != Tree::Overlap {
-				tree.visit(variant, Compare { want, exact });
+				match variant {
+					Variant::History => tree.history(CompareHistory { want }),
+					Variant::Original | Variant::Retained => tree.visit(variant, Compare { want, exact }),
+				}
 				println!("{case}: matches the enumeration");
 				continue;
 			}
@@ -505,10 +639,13 @@ fn main() {
 	mutated(&logs["spans"]);
 
 	let mut phases = String::from("variant\tphase\tattempts\taccepted\treplays\n");
-	for variant in Variant::ALL {
+	for variant in Variant::GRAPH {
 		for line in Tree::Overlap.visit(variant, Phases).lines() {
 			writeln!(phases, "{variant:?}\t{line}").unwrap();
 		}
+	}
+	for line in Tree::Overlap.history(HistoryPhases).lines() {
+		writeln!(phases, "{:?}\t{line}", Variant::History).unwrap();
 	}
 	print!("{phases}");
 	std::fs::write(dir.join("phases.txt"), phases).unwrap();
@@ -529,6 +666,20 @@ fn main() {
 			c.attempts, c.accepted, c.replays
 		)
 		.unwrap();
+	}
+	// The history search replays exactly what a retained check does: each call it offers once,
+	// and the root.
+	for tree in [Tree::Spans, Tree::Gaps] {
+		let [retained, history] = [Variant::Retained, Variant::History].map(|variant| {
+			let case = Case {
+				tree,
+				search: Search::Check,
+				variant,
+				exact: false,
+			};
+			run(case).counters
+		});
+		assert_eq!(retained, history, "{}", tree.name());
 	}
 	// The replay-only benchmarks replay exactly what a retained check does.
 	for (tree, replayed) in [

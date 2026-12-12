@@ -13,7 +13,7 @@ ci *args:
 check *args:
     quest test --all --only lint --only actionlint --only deny --only clippy --only quest-check {{ args }}
 
-# Run unit, integration, and doc tests.
+# Run unit, integration, and doc tests, and the history example.
 test *args:
     quest test --all --only test {{ args }}
 

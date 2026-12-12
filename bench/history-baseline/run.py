@@ -21,19 +21,21 @@ MOQ = "b73c6234dff349a078f9e9335f558624023250a1"
 # Past swole 0.1.3, which predates Cargo 1.100's build directory layout. Its runner and harness
 # must come from one revision.
 SWOLE = "123c9e7f25515c13e8a911a6f2648db0c7ef8a64"
-# The model each harness module wraps, and the constructor its test builds it with.
+# The model each harness module wraps, the constructor its test builds it with, how its rules' body
+# reads the observation by reference rather than by value, and the types the observation holds,
+# which a history model names publicly.
 MODELS = {
-	"spans": ("Spans", ""),
+	"spans": ("Spans", "", [("&spans", "spans", 3)], ["Span"]),
 	"gaps": ("Gaps", """
 impl Gaps {
 	pub fn new(keys: u64, depth: usize) -> Self {
 		Self { ops: Vec::new(), keys, depth }
 	}
 }
-"""),
+""", [], ["Proofs", "Read"]),
 }
 # Harness code appended to each model's module, where it reaches the module's private items.
-RETAINED = HERE / "retained.rs"
+APPENDED = (HERE / "retained.rs", HERE / "history.rs")
 
 
 def command(*args, cwd, **kwargs):
@@ -53,8 +55,9 @@ def replace_once(text, old, new, what):
 	return text.replace(old, new)
 
 
-def split_step(text, name):
-	"""Split the model's `step` and `invariant` around the observation one replay returns."""
+def split_step(text, name, by_ref):
+	"""Split the model's `step` and `invariant` around the observation one replay returns, its
+	rules reading that observation by reference, as a history model's invariant does."""
 	machine = re.compile(
 		r"(impl Machine for (\w+) \{\n\ttype Event = Op;\n\ttype Output = \(\);\n\n)"
 		r"\tfn step\(&mut self, op: Op, _: &mut Vec<\(\)>\) -> Result<\(\), Disabled> \{\n(.*?)\n\t\}\n\n"
@@ -67,13 +70,17 @@ def split_step(text, name):
 		raise ValueError(f"{name}: expected one Machine impl replaying in step and invariant")
 	head, _, step, observation, rules = matches[0].groups()
 	step = replace_once(step, "Some(_) => Ok(()),", "Some(observation) => Ok(observation),", f"{name} step")
+	for old, new, count in by_ref:
+		if rules.count(old) != count:
+			raise ValueError(f"{name} rules: expected {count} of {old!r}")
+		rules = rules.replace(old, new)
 	split = f"""{head}\tfn step(&mut self, op: Op, _: &mut Vec<()>) -> Result<(), Disabled> {{
 		self.attempt(op).map(drop)
 	}}
 
 	fn invariant(&self) -> Result<(), &'static str> {{
 		let observation = replay(&self.ops).ok_or("HistoryReplays")?;
-		self.rules(observation)
+		self.rules(&observation)
 	}}
 }}
 
@@ -84,7 +91,7 @@ impl {name} {{
 	}}
 
 	/// The rules `invariant` checks, on what a replay observed.
-	fn rules(&self, {observation}: Observation) -> Result<(), &'static str> {{
+	fn rules(&self, {observation}: &Observation) -> Result<(), &'static str> {{
 {rules}
 	}}
 }}
@@ -92,8 +99,10 @@ impl {name} {{
 	return text[:matches[0].start()] + split + text[matches[0].end():]
 
 
-def harness_module(text, name, extra):
-	text = split_step(text, name)
+def harness_module(text, name, extra, by_ref, observed):
+	text = split_step(text, name, by_ref)
+	for observed_type in observed:
+		text = replace_once(text, f"\nstruct {observed_type} {{", f"\npub struct {observed_type} {{", name)
 	replay = re.compile(r"(fn replay\(ops: &\[Op\]\) -> Option<(.+)> \{\n)")
 	found = replay.findall(text)
 	if len(found) != 1:
@@ -102,8 +111,8 @@ def harness_module(text, name, extra):
 	text = replace_once(text, "\nenum Op {", "\npub enum Op {", name)
 	text = replace_once(text, f"\nstruct {name} {{", f"\npub struct {name} {{", name)
 	text = text.replace("\tfn new(depth:", "\tpub fn new(depth:")
-	retained = RETAINED.read_text(encoding="utf-8").replace("MODEL", name)
-	return f"{text}\ntype Observation = {found[0][1]};\n{extra}\n{retained}"
+	appended = "\n".join(path.read_text(encoding="utf-8").replace("MODEL", name) for path in APPENDED)
+	return f"{text}\npub type Observation = {found[0][1]};\n{extra}\n{appended}"
 
 
 def ungate(path, gate, item):
@@ -133,9 +142,10 @@ def prepare(work):
 	), encoding="utf-8")
 	model = moq / "src" / "model"
 	modules = (model / "mod.rs").read_text(encoding="utf-8")
-	for module, (name, extra) in MODELS.items():
+	for module, (name, extra, by_ref, observed) in MODELS.items():
 		path = model / f"{module}_model.rs"
-		path.write_text(harness_module(path.read_text(encoding="utf-8"), name, extra), encoding="utf-8")
+		text = harness_module(path.read_text(encoding="utf-8"), name, extra, by_ref, observed)
+		path.write_text(text, encoding="utf-8")
 		modules = replace_once(
 			modules, f'#[cfg(all(test, feature = "async"))]\nmod {module}_model;',
 			f'#[cfg(feature = "async")]\n#[doc(hidden)]\npub mod {module}_model;', "mod.rs",

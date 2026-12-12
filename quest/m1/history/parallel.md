@@ -14,6 +14,6 @@ Establish whether parallel replay reduces end-to-end time for the MoQ history mo
 
 Any threading support is additive. Keep the serial default, graph API and wire formats unchanged.
 
-## Required
+## Related
 
-- [Serial history checker](/quest/m1/history/serial.md) - supplies the reference behavior, differential tests and measured serial runs.
+- [Serial history search](/src/history.rs) - the reference behavior, with its [differential tests](/src/history/test.rs) and [measured serial runs](/bench/history-baseline/README.md).
