@@ -90,7 +90,8 @@
 //!     }
 //! }
 //!
-//! let stats = klaw::checker(Counter { n: 0, cap: 3 }).check().unwrap();
+//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
+//! let stats = klaw::checker(Counter { n: 0, cap: 3 }).check()?;
 //! assert_eq!(stats.distinct, 4);
 //!
 //! let Err(klaw::Error::Violation(violation)) = klaw::checker(Counter { n: 0, cap: 5 }).check() else {
@@ -98,6 +99,9 @@
 //! };
 //! assert_eq!(violation.rule, "AtMostThree");
 //! assert_eq!(violation.trace.events.len(), 4);
+//! assert!(violation.to_string().starts_with("AtMostThree broken after 4 steps:\n"));
+//! # Ok(())
+//! # }
 //! ```
 
 #![doc(test(attr(deny(warnings))))]
@@ -367,6 +371,15 @@ impl<M: Machine + fmt::Debug> fmt::Debug for Violation<M> {
 	}
 }
 
+/// The same text as `Debug`.
+impl<M: Machine + fmt::Debug> fmt::Display for Violation<M> {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		fmt::Debug::fmt(self, f)
+	}
+}
+
+impl<M: Machine + fmt::Debug> std::error::Error for Violation<M> {}
+
 /// Why [`check`](Checker::check) or [`live`](Checker::live) gave no pass.
 #[non_exhaustive]
 pub enum Error<M: Machine> {
@@ -379,11 +392,20 @@ pub enum Error<M: Machine> {
 impl<M: Machine + fmt::Debug> fmt::Debug for Error<M> {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		match self {
-			Self::Violation(violation) => violation.fmt(f),
-			Self::Exceeded(exceeded) => exceeded.fmt(f),
+			Self::Violation(violation) => fmt::Debug::fmt(violation, f),
+			Self::Exceeded(exceeded) => fmt::Debug::fmt(exceeded, f),
 		}
 	}
 }
+
+/// The same text as `Debug`.
+impl<M: Machine + fmt::Debug> fmt::Display for Error<M> {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		fmt::Debug::fmt(self, f)
+	}
+}
+
+impl<M: Machine + fmt::Debug> std::error::Error for Error<M> {}
 
 /// A search bound, as set on the [`Checker`]. A step past both bounds at once reports
 /// [`States`](Bound::States).
@@ -429,6 +451,15 @@ impl<M: Machine + fmt::Debug> fmt::Debug for Exceeded<M> {
 		)
 	}
 }
+
+/// The same text as `Debug`.
+impl<M: Machine + fmt::Debug> fmt::Display for Exceeded<M> {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		fmt::Debug::fmt(self, f)
+	}
+}
+
+impl<M: Machine + fmt::Debug> std::error::Error for Exceeded<M> {}
 
 /// A search from `init`, matching visited states by a 128-bit fingerprint until told
 /// [`exact`](Checker::exact), and unbounded until told [`max_states`](Checker::max_states) or
