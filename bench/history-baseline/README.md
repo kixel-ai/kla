@@ -208,7 +208,7 @@ Serial wins for now; [a follow-up](/quest/m1/history-parallel.md) revisits it on
 long.
 
 The implementation, its differential tests, and this harness's threaded cases are preserved at
-that PR's head, `b71d0c0`, which reruns everything below (see [Reproduce](#reproduce)). Each
+`b71d0c0`, an ancestor of that PR's final head (`refs/pull/17/head`), which reruns everything below (see [Reproduce](#reproduce)). Each
 search ran on 1, 2, 4 and 8 threads, `-t2` to `-t8`, beside two measures without klaw:
 `replay_spans_threads` and `replay_gaps_threads` replay the histories a passing check replays,
 split over that many threads claiming 16 at a time, and `spawn` starts and joins that many idle
@@ -315,8 +315,9 @@ timing), writing a row per benchmark and run. `--write-expected` records the lis
 after an intended change. `--benchmarks` times only the benchmarks whose names a regex finds, and
 `--mimalloc` builds them with mimalloc as the global allocator.
 
-The threaded runs need the preserved head of
-[kixel-ai/klaw#17](https://github.com/kixel-ai/klaw/pull/17), checked out beside this one:
+The threaded runs need `b71d0c0` from
+[kixel-ai/klaw#17](https://github.com/kixel-ai/klaw/pull/17), an ancestor of its final head,
+checked out beside this one:
 
 ```sh
 git fetch origin pull/17/head
