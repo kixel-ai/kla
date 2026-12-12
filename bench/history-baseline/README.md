@@ -86,11 +86,14 @@ run, and match `counts.txt`.
 | `overlap` find `StartOutsideSpans` | retained | 1,695 | 950 | 1,696 | 7.2 / 7.3 | 292 / 457 |
 | `overlap` find `FramesBeforeSuccessor` | original | 1,695 | 950 | 1,833 | 7.7 / 7.6 | 277 / 404 |
 | `overlap` find `FramesBeforeSuccessor` | retained | 1,695 | 950 | 1,696 | 7.3 / 7.3 | 292 / 457 |
-| `overlap` check, failing | original | 3,387 | 1,897 | 3,663 | 15.6 / 15.6 | 126 / 145 |
-| `overlap` check, failing | retained | 3,387 | 1,897 | 3,388 | 14.6 / 14.4 | 128 / 156 |
+| `overlap` check, failing | original | 929 | 439 | 1,205 | 15.6 / 15.6 \* | 126 / 145 \* |
+| `overlap` check, failing | retained | 929 | 439 | 930 | 14.6 / 14.4 \* | 128 / 156 \* |
 
 "Replays alone" replays each history the retained check replays, in the same order, once and
-without kla. Peak heap is the most bytes allocated at once during a search; the whole process
+without kla. \* The failing check's times and heap, and its rows in results.csv, are from `46be4fe`,
+before a failing check [stopped stepping a history once it was not quiet](#where-the-work-went);
+its counts are from `counts.txt` after that change, which cut its attempts from 3,387 and its
+replays from 3,663 and 3,388. Peak heap is the most bytes allocated at once during a search; the whole process
 peaked at 5.2 to 10.1 MiB resident, most of it the process itself.
 
 ## Where the work went
@@ -119,7 +122,7 @@ found the same 10,327 histories from 10,326 steps at an older MoQ revision.
 from the queue up to the witness, 146 and 138 of them, so retaining the verdict saves 8% of its
 replays and 5 to 9% of its time.
 
-**A failing check searches twice, mostly for nothing.** `check` finds `FramesBeforeSuccessor`
+**A failing check searches twice.** `check` finds `FramesBeforeSuccessor`
 on the 44th three-call history it admits, then searches again from the root keeping each
 history's way in, and replays the three calls of the trace. The retained variant's one other
 replay builds its root, before either search:
@@ -127,20 +130,19 @@ replay builds its root, before either search:
 | Variant | Phase | Attempts | Accepted | Replays |
 | --- | --- | ---: | ---: | ---: |
 | original | first search, to the broken rule | 206 | 137 | 344 |
-| original | first search, after it | 1,486 | 810 | 1,486 |
-| original | second search | 1,692 | 947 | 1,830 |
+| original | first search, after it | 257 | 81 | 257 |
+| original | second search | 463 | 218 | 601 |
 | original | trace | 3 | 3 | 3 |
 | retained | first search, to the broken rule | 206 | 137 | 206 |
-| retained | first search, after it | 1,486 | 810 | 1,486 |
-| retained | second search | 1,692 | 947 | 1,692 |
+| retained | first search, after it | 257 | 81 | 257 |
+| retained | second search | 463 | 218 | 463 |
 | retained | trace | 3 | 3 | 3 |
 
-Each search checks the rules of only 138 histories but offers all 1,548 calls of the 84
-two-call histories. After the broken rule, it expands the rest of that level only to learn
-whether any of its histories is quiet, which would be a shorter trace, and one accepted call
-answers that for each. Those 1,486 calls a search, each a replay, are 88% of the failing
-check's attempts. [Stopping at the first accepted call](/quest/m1/check-quiet-early.md) would
-cut most of them.
+Each search checks the rules of only 138 histories. After the broken rule, it expands the rest
+of that two-call level only to learn whether any of its histories is quiet, which would be a
+shorter trace, so it stops offering a history's calls at the first one accepted: 257 calls a
+search, where offering all of them took 1,486, then 88% of the failing check's 3,387 attempts.
+The verdict, trace and listings are unchanged, and the check now makes 929 attempts, 73% fewer.
 
 ## Reproduce
 
