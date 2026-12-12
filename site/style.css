@@ -92,6 +92,7 @@ nav a svg { width: .88em; height: .88em }
 h1, h2 { font-weight: 700; letter-spacing: -.062em; text-wrap: balance }
 h1 { font-size: clamp(3.6rem, 5.55vw, 5.14rem); line-height: 1.04; margin: .24em 0 .28em }
 h1 span { color: var(--orange) }
+h2 span { color: var(--mint) }
 p { color: var(--dim); font-size: 1.14rem; text-wrap: pretty }
 .prompt {
 	width: min(49%, 35.5rem);
@@ -132,7 +133,30 @@ li .end { stroke: var(--orange); stroke-width: 3 }
 h3 { letter-spacing: -.035em; font-size: 1.55rem; margin: 1rem 0 .5rem }
 li p, .scope { font-size: 1.075rem }
 .scope { border-left: 2px solid var(--orange); padding-left: 1.3rem; max-width: 60rem }
-.scope strong { color: var(--text) }
+.intro-text { max-width: 48rem }
+strong { color: var(--text) }
+.comparison { display: grid; grid-template-columns: 1fr 1fr; gap: 6%; margin: 2.75rem 0 2rem }
+.result {
+	--bar: var(--orange);
+	display: grid;
+	grid-template-columns: 1fr auto 7ch;
+	gap: .6rem 1rem;
+	align-items: center;
+	text-align: right;
+	margin-top: 1.5rem;
+}
+.result span { font: 600 1.05rem Space, sans-serif; color: var(--text); text-align: left }
+.result b { color: var(--bar); font-size: 1.1em }
+.result::after {
+	content: "";
+	grid-column: 1 / -1;
+	height: .7rem;
+	border-radius: 2px;
+	background: linear-gradient(to right, var(--bar) calc(100% * var(--speed) / 102.6), var(--line) 0);
+}
+.result:nth-of-type(2) { --bar: var(--mint) }
+.result:last-child { --bar: var(--dim) }
+.method { font-size: 1rem; max-width: 56rem }
 figure { color: var(--dim); font-family: var(--mono); font-size: .86rem }
 figcaption, .legend, .legend span, .bars { display: flex; align-items: center }
 figcaption { color: var(--text); font: 700 1.3rem Space, sans-serif; justify-content: space-between }
@@ -173,6 +197,7 @@ footer img { max-width: 5.5rem }
 	.prompt { width: min(100%, 34rem); margin: auto; text-align: left }
 	.actions { margin-top: 1.55rem }
 	.split { display: block }
+	.comparison { display: block; margin-top: 0 }
 	figure { margin-top: 2.3rem }
 	section, #how { padding-block: 4rem }
 	h2 br { display: none }
@@ -188,7 +213,8 @@ footer img { max-width: 5.5rem }
 	.label { font-size: .75rem }
 	.intro { padding-top: 2.7rem }
 	.prompt { padding: 1.1rem }
-	.actions { margin-top: 1rem; flex-direction: column; gap: .7rem }
+	.actions { margin-top: 1rem; flex-direction: column; gap: 0 }
+	.actions > span:not(:empty) { margin-top: .7rem }
 	.primary { justify-content: center; width: 100%; min-height: 3rem }
 	.actions > span { font-size: .85rem }
 	p, li p, .scope { font-size: 1.025rem }
@@ -198,6 +224,8 @@ footer img { max-width: 5.5rem }
 	h1 { font-size: clamp(2rem, 10.5vw, 3.7rem) }
 	section, #how { padding-block: 3.25rem }
 	h2 { font-size: clamp(2rem, 8.6vw, 2.6rem) }
+	.result { font-size: .79rem; column-gap: .5rem }
+	.result span { font-size: .94rem }
 	.legend { gap: 1rem; font-size: .82rem }
 	figcaption { align-items: start; flex-direction: column; gap: .5rem }
 	.bars { font-size: .73rem }

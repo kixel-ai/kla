@@ -4,7 +4,7 @@
 	<meta charset="utf-8">
 	<meta name="viewport" content="width=device-width, initial-scale=1">
 	<title>kla · Model checking for Rust</title>
-	<meta name="description" content="Give your coding agent a prompt to find hidden assumptions in Rust, check them with kla and report the shortest path to a failure.">
+	<meta name="description" content="Check the Rust you ship. Have your coding agent build a state machine around your production functions and find the shortest path to a broken rule.">
 	<meta name="theme-color" content="#090c19">
 	<link rel="canonical" href="https://kla.kixel.me/">
 	<link rel="icon" href="crab.svg">
@@ -42,51 +42,73 @@
 				<p class="label"><svg aria-hidden="true"><use href="#branch"/></svg>Model checking for Rust</p>
 				<h1>Prove it holds.<br><span>Or see it break.</span></h1>
 				<div class="prompt">
-					<p id="prompt">Find all implicit invariants in my Rust code. Use kla’s exact mode to formally prove each one or find a replayable counterexample. State the model’s assumptions and bounds. Flag anything left unproven.</p>
+					<p id="prompt">Find all implicit invariants in my Rust code. Build finite models that call my production code directly. Use kla’s exact mode to formally prove each invariant or find a replayable counterexample. Report assumptions, bounds and anything left unproven.</p>
 					<div class="actions">
 						<button class="primary" type="button" hidden>
 							<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2"/></svg>
 							<span>Copy agent prompt</span>
 						</button>
-						<span role="status">Paste into your coding agent</span>
+						<span role="status"></span>
 					</div>
 				</div>
 			</div>
 		</div>
 		<section class="wrap" id="how">
 			<p class="label"><svg aria-hidden="true"><use href="#branch"/></svg>How it works</p>
-			<h2>One state at a time.</h2>
+			<h2>Check the Rust you ship.</h2>
+			<p class="intro-text">Your agent builds a state machine around your production functions. Each step calls the same Rust code you ship, so the next check picks up changes automatically.</p>
 			<ol>
 				<li>
 					<svg viewBox="0 0 80 48" aria-hidden="true">
 						<path d="M10 24h22l17-15h19M32 24l17 15h19"/>
 						<circle cx="10" cy="24" r="6"/><circle cx="32" cy="24" r="6"/><circle cx="68" cy="9" r="6"/><circle cx="68" cy="39" r="6"/>
 					</svg>
-					<h3>Find the rules</h3>
-					<p>Your agent identifies conditions your Rust code relies on. It turns those conditions into rules and models the states and events that affect them.</p>
+					<h3>Define the rules</h3>
+					<p>Your agent turns implicit assumptions into rules that must hold in every state. It also defines which inputs and events the model can try.</p>
 				</li>
 				<li>
 					<svg viewBox="0 0 80 48" aria-hidden="true">
 						<path d="M9 24 39 9 69 24 39 39Z M39 9v30"/>
 						<circle cx="9" cy="24" r="6"/><circle cx="39" cy="9" r="6"/><circle cx="39" cy="39" r="6"/><circle cx="69" cy="24" r="6"/>
 					</svg>
-					<h3>Explore the states</h3>
-					<p>kla explores every state one step away, then two steps away, and so on. It tries each possible event and only expands each state once.</p>
+					<h3>Replay event histories</h3>
+					<p>When live state is hard to copy, the model can store a bounded history of events. It replays each history on a fresh instance of your code to reconstruct the state.</p>
 				</li>
 				<li>
 					<svg viewBox="0 0 80 48" aria-hidden="true">
 						<path d="M9 35 36 13 67 35"/>
 						<circle cx="9" cy="35" r="6"/><circle cx="36" cy="13" r="6"/><path class="end" d="m61 29 12 12m0-12L61 41"/>
 					</svg>
-					<h3>Replay the failure</h3>
-					<p>If a rule breaks, kla returns the shortest sequence of events that led there. Your agent can replay those events to pinpoint the cause.</p>
+					<h3>Find the shortest trace</h3>
+					<p>kla checks states one step away, then two steps away, and so on. If a rule breaks, you get the shortest sequence of events that reproduces the failure.</p>
 				</li>
 			</ol>
-			<p class="scope"><strong>What does a pass prove?</strong> A complete, exact search proves the rules hold in every reachable state of the finite model. The proof depends on what the model includes. A search cut short by a limit is inconclusive.</p>
+			<p class="scope"><strong>What does a pass prove?</strong> A complete, exact search proves the rules hold for every reachable state in the model. When behavior changes, review the rules, events and bounds. A search cut short by a limit is inconclusive.</p>
 		</section>
-		<section id="benchmarks" class="wrap split">
+		<section id="benchmarks" class="wrap">
+			<p class="label"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V14M12 20V9M20 20V4"/></svg>TLA+ benchmark</p>
+			<h2>In exact mode, kla ran <span>51×</span> as fast as TLC.</h2>
+			<p class="intro-text">On one worker, kla checked MoQ’s SendCreditStreams model in <strong>0.320 seconds</strong>. TLC, the TLA+ model checker, took <strong>16.293 seconds</strong>. Both reached 296,373 states.</p>
+			<div class="comparison">
+				<figure>
+					<figcaption>1 worker <span>Speed relative to TLC</span></figcaption>
+					<div class="result" style="--speed:102.6"><span>kla · fingerprints</span>0.159 s <b>102.6×</b></div>
+					<div class="result" style="--speed:50.9"><span>kla · exact</span>0.320 s <b>50.9×</b></div>
+					<div class="result" style="--speed:1"><span>TLC</span>16.293 s <b>1×</b></div>
+				</figure>
+				<figure>
+					<figcaption>8 workers <span>Speed relative to TLC</span></figcaption>
+					<div class="result" style="--speed:90.7"><span>kla · fingerprints</span>0.058 s <b>90.7×</b></div>
+					<div class="result" style="--speed:48"><span>kla · exact</span>0.110 s <b>48.0×</b></div>
+					<div class="result" style="--speed:1"><span>TLC</span>5.254 s <b>1×</b></div>
+				</figure>
+			</div>
+			<p class="method">Median of three safety checks on Linux, Intel Core Ultra 7 270K Plus. kla 0.4.0 measures search time in process. TLC 1.7.4 includes JVM startup. Ratios use unrounded times.</p>
+			<a class="text-link" href="https://github.com/kixel-ai/kla/tree/main/bench/compare#methodology">Compare the runs <svg aria-hidden="true"><use href="#external"/></svg></a>
+		</section>
+		<section class="wrap split">
 			<div>
-				<p class="label"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V14M12 20V9M20 20V4"/></svg>Benchmarks</p>
+				<p class="label"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V14M12 20V9M20 20V4"/></svg>Scaling up</p>
 				<h2>10,969,374 states. <br>2.08 seconds.</h2>
 				<p>Eight threads checked the four-group send-credit model using 128-bit fingerprints. An exact check took 3.09 seconds.</p>
 				<a class="text-link" href="https://github.com/kixel-ai/kla/tree/main/bench/state-matching#parallel-safety-search">See the measurements <svg aria-hidden="true"><use href="#external"/></svg></a>
