@@ -130,8 +130,7 @@ li svg { width: 5rem; height: 3rem; color: var(--mint) }
 li circle { fill: var(--bg) }
 li .end { stroke: var(--orange); stroke-width: 3 }
 h3 { letter-spacing: -.035em; font-size: 1.55rem; margin: 1rem 0 .5rem }
-li p, .scope { font-size: 1.075rem }
-.scope { border-left: 2px solid var(--orange); padding-left: 1.3rem; max-width: 60rem }
+li p { font-size: 1.075rem }
 .intro-text { max-width: 48rem }
 strong { color: var(--text) }
 #benchmarks { display: grid; grid-template-columns: 1fr 42%; column-gap: 9%; align-items: center }
@@ -183,7 +182,7 @@ footer img { max-width: 5.5rem }
 	.actions > span:not(:empty) { margin-top: .7rem }
 	.primary { justify-content: center; width: 100%; min-height: 3rem }
 	.actions > span { font-size: .85rem }
-	p, li p, .scope { font-size: 1.025rem }
+	p, li p { font-size: 1.025rem }
 	li { display: block }
 	h3 { margin: .4rem 0 }
 	.hero { --sky: 218vw }
