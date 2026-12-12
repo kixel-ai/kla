@@ -16,15 +16,38 @@ use kla_history_baseline::{
 /// What one enumeration of a tree saw, keyed by each history's formatted calls.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Log {
-	/// Each accepted history: what `invariant` said, and what `quiet` said where nothing is
-	/// enabled.
-	histories: BTreeMap<String, (String, Option<String>)>,
+	/// Each accepted history and what its rules said.
+	histories: BTreeMap<String, Checked>,
 	/// Each history and the call it refused.
 	disabled: BTreeSet<(String, String)>,
 	/// Histories `invariant` was asked about more than once.
 	rechecked: BTreeSet<String>,
 	/// The model's counters each time a search checked the root, as each search starts.
 	roots: Vec<Counters>,
+	/// The model's counters once a history first broke a rule.
+	broken: Option<Counters>,
+}
+
+/// What the rules said of one history.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Checked {
+	/// How many calls it holds.
+	calls: usize,
+	/// What `invariant` said.
+	invariant: String,
+	/// What `quiet` said, where no call is enabled.
+	quiet: Option<String>,
+}
+
+impl Checked {
+	/// The rules it breaks: `invariant`'s, and `quiet`'s where a check asks.
+	fn broken(&self, quiet: bool) -> impl Iterator<Item = &str> {
+		let quiet = self.quiet.as_deref().filter(|_| quiet);
+		[Some(self.invariant.as_str()), quiet]
+			.into_iter()
+			.flatten()
+			.filter(|rule| *rule != "ok")
+	}
 }
 
 impl Log {
@@ -69,8 +92,9 @@ impl Log {
 	/// The listings another checker's run must reproduce.
 	fn write(&self, dir: &Path, tree: Tree) {
 		let mut histories = String::new();
-		for (history, (verdict, quiet)) in &self.histories {
-			writeln!(histories, "{history}\t{verdict}\t{}", quiet.as_deref().unwrap_or("-")).unwrap();
+		for (history, checked) in &self.histories {
+			let quiet = checked.quiet.as_deref().unwrap_or("-");
+			writeln!(histories, "{history}\t{}\t{quiet}", checked.invariant).unwrap();
 		}
 		std::fs::write(dir.join(format!("{}.histories.txt", tree.name())), histories).unwrap();
 		let mut disabled = String::new();
@@ -80,28 +104,17 @@ impl Log {
 		std::fs::write(dir.join(format!("{}.disabled.txt", tree.name())), disabled).unwrap();
 	}
 
-	/// The lengths of the shortest histories `invariant` reports each broken rule for.
-	fn shortest(&self) -> BTreeMap<String, usize> {
+	/// The length of the shortest history breaking each rule, counting `quiet`'s rules too
+	/// where `quiet`, as `check` does and `find` does not.
+	fn shortest(&self, quiet: bool) -> BTreeMap<&str, usize> {
 		let mut shortest = BTreeMap::new();
-		for (history, (verdict, _)) in &self.histories {
-			if verdict != "ok" {
-				let len = calls(history);
-				shortest
-					.entry(verdict.clone())
-					.and_modify(|n: &mut usize| *n = (*n).min(len))
-					.or_insert(len);
+		for checked in self.histories.values() {
+			for rule in checked.broken(quiet) {
+				let n = shortest.entry(rule).or_insert(checked.calls);
+				*n = (*n).min(checked.calls);
 			}
 		}
 		shortest
-	}
-}
-
-/// How many calls a formatted history holds.
-fn calls(history: &str) -> usize {
-	if history == "[]" {
-		0
-	} else {
-		history.matches("), ").count() + 1
 	}
 }
 
@@ -139,10 +152,12 @@ fn enumerate<M: Model>(root: M) -> Log {
 				}
 			}
 		}
-		let quiet = quiet.then(|| verdict(state.quiet()));
-		let old = log
-			.histories
-			.insert(history.clone(), (verdict(state.invariant()), quiet));
+		let checked = Checked {
+			calls: state.history().len(),
+			invariant: verdict(state.invariant()),
+			quiet: quiet.then(|| verdict(state.quiet())),
+		};
+		let old = log.histories.insert(history.clone(), checked);
 		assert!(old.is_none(), "{history} reached twice");
 	}
 	log
@@ -202,9 +217,17 @@ impl<M: Model> Machine for Recorded<M> {
 		}
 		let result = self.model.invariant();
 		let history = format(self.model.history());
+		let checked = Checked {
+			calls: self.model.history().len(),
+			invariant: verdict(result),
+			quiet: None,
+		};
 		let mut log = self.log.lock().unwrap();
-		if log.histories.insert(history.clone(), (verdict(result), None)).is_some() {
+		if log.histories.insert(history.clone(), checked).is_some() {
 			log.rechecked.insert(history);
+		}
+		if result.is_err() && log.broken.is_none() {
+			log.broken = Some(M::counters());
 		}
 		result
 	}
@@ -234,7 +257,7 @@ impl<M: Model> Explore for Recorded<M> {
 		log.histories
 			.get_mut(&history)
 			.expect("checked before it is expanded")
-			.1 = Some(verdict(result));
+			.quiet = Some(verdict(result));
 		result
 	}
 }
@@ -299,13 +322,13 @@ impl Visit for Compare<'_> {
 	}
 }
 
-/// Replay `history`'s formatted calls from a fresh root, and return the rule the last breaks.
+/// Replay formatted calls from a fresh root, and return what the rules say where they lead.
 struct Replay<'a>(&'a [String]);
 
 impl Visit for Replay<'_> {
-	type Output = String;
+	type Output = Checked;
 
-	fn visit<M: Model>(self, root: M) -> String {
+	fn visit<M: Model>(self, root: M) -> Checked {
 		let mut state = root;
 		let mut events = Vec::new();
 		for call in self.0 {
@@ -317,12 +340,21 @@ impl Visit for Replay<'_> {
 				.expect("offered");
 			state.step(event, &mut Vec::new()).expect("accepted");
 		}
-		verdict(state.invariant())
+		events.clear();
+		state.events(&mut events);
+		let quiet = events
+			.iter()
+			.all(|&event| state.clone().step(event, &mut Vec::new()).is_err());
+		Checked {
+			calls: self.0.len(),
+			invariant: verdict(state.invariant()),
+			quiet: quiet.then(|| verdict(state.quiet())),
+		}
 	}
 }
 
-/// Split a check that stops into the search that found the broken rule and the second
-/// search, with the trace's replay, that recovers its path.
+/// Split a check that stops into its first search, before and after a history first broke a
+/// rule, the second search that recovers the trace, and the trace's replay.
 struct Phases;
 
 impl Visit for Phases {
@@ -334,10 +366,10 @@ impl Visit for Phases {
 		let Verdict::Broken(_, calls) = verdict else {
 			panic!("{verdict:?}");
 		};
-		let [first, second] = log.roots[..] else {
-			panic!("expected two searches, saw {}", log.roots.len());
+		let (&[first, second], Some(broken)) = (&log.roots[..], log.broken) else {
+			panic!("expected two searches and a broken rule, saw {:?}", log.roots);
 		};
-		let row = |c: Counters| format!("{}	{}	{}", c.attempts, c.accepted, c.replays);
+		let row = |phase: &str, c: Counters| format!("{phase}\t{}\t{}\t{}\n", c.attempts, c.accepted, c.replays);
 		// The replay steps each of the trace's calls once, offering no other.
 		let calls = calls.len() as u64;
 		let trace = Counters {
@@ -345,15 +377,13 @@ impl Visit for Phases {
 			accepted: calls,
 			replays: calls,
 		};
-		format!(
-			"first	{}
-second	{}
-trace	{}
-",
-			row(second - first),
-			row(end - second - trace),
-			row(trace)
-		)
+		[
+			row("first, to the broken rule", broken - first),
+			row("first, after it", second - broken),
+			row("second", end - second - trace),
+			row("trace", trace),
+		]
+		.concat()
 	}
 }
 
@@ -442,19 +472,20 @@ fn main() {
 				(Verdict::Broken(rule, calls), Search::Check) => (*rule, calls),
 				_ => panic!("{case}: unexpected {verdict:?}"),
 			};
-			// The rule a fresh replay names, at the shortest length the enumeration found it.
-			assert_eq!(tree.visit(Variant::Original, Replay(calls)), rule, "{case}");
-			let shortest = want.shortest();
-			match search {
-				Search::Find(_) => assert_eq!(calls.len(), shortest[rule], "{case}: not a shortest witness"),
-				Search::Check => {
-					assert_eq!(
-						calls.len(),
-						*shortest.values().min().unwrap(),
-						"{case}: not a shortest violation"
-					)
-				}
-			}
+			// A fresh replay breaks the rule, at the shortest length the enumeration found any
+			// rule `find` looks for (its own) or `check` stops at (any, quiet ones included).
+			let quiet = search == Search::Check;
+			let replayed = tree.visit(Variant::Original, Replay(calls));
+			assert!(
+				replayed.broken(quiet).any(|broken| broken == rule),
+				"{case}: {replayed:?}"
+			);
+			let shortest = want.shortest(quiet);
+			let want_len = match search {
+				Search::Find(_) => shortest[rule],
+				Search::Check => *shortest.values().min().unwrap(),
+			};
+			assert_eq!(calls.len(), want_len, "{case}: not a shortest trace");
 			match &found {
 				None => {
 					let search = match search {
@@ -473,13 +504,10 @@ fn main() {
 
 	mutated(&logs["spans"]);
 
-	let mut phases = String::from(
-		"variant	phase	attempts	accepted	replays
-",
-	);
+	let mut phases = String::from("variant\tphase\tattempts\taccepted\treplays\n");
 	for variant in Variant::ALL {
 		for line in Tree::Overlap.visit(variant, Phases).lines() {
-			writeln!(phases, "{variant:?}	{line}").unwrap();
+			writeln!(phases, "{variant:?}\t{line}").unwrap();
 		}
 	}
 	print!("{phases}");

@@ -46,8 +46,9 @@ checker, then checks every kla run against that enumeration:
   miss a substitution.
 - The retained variant's own enumeration agrees with the original's.
 - Each `find` and the failing `check` return the same calls in every variant and matching,
-  as short as the shortest history the enumeration breaks that rule in, and a fresh replay of
-  those calls breaks that rule.
+  and a fresh replay of those calls breaks the rule they name. A witness is as short as the
+  shortest history the enumeration breaks its rule in. A failing `check` is as short as the
+  shortest that breaks any rule, counting `quiet` rules.
 - Two local mutations of the retained span model must fail the comparison. Withholding the
   enabled `Frame(2, 3)` after `[Append(1), Append(2), Append(3)]` loses that one history.
   Withholding it and also offering `Append(4)` after `[Append(1), Append(2), Finish(0, 3)]`
@@ -90,7 +91,7 @@ run, and match `counts.txt`.
 
 "Replays alone" replays each history the retained check replays, in the same order, once and
 without kla. Peak heap is the most bytes allocated at once during a search; the whole process
-peaked at 5.3 to 9.8 MiB resident, most of it the process itself.
+peaked at 5.2 to 10.1 MiB resident, most of it the process itself.
 
 ## Where the work went
 
@@ -108,7 +109,8 @@ of the span check's attempts are refusals, 10,146 of them, each a full replay: a
 still pays for those.
 
 **Matching changes memory, not time.** Exact matching keeps a clone of each history, 54% more
-heap on spans, at the same speed. Keeping a verdict beside each history costs 7 to 10%. A tree
+heap on spans, at the same speed. Keeping a verdict beside each history costs 7 to 10% more
+heap with fingerprints and 14% with exact matching. A tree
 representation that stores a parent and an event per history needs neither the clones nor the
 fingerprints, but it cannot make the replays cheaper. The [earlier spans run](../state-matching/README.md)
 found the same 10,327 histories from 10,326 steps at an older MoQ revision.
@@ -119,23 +121,26 @@ replays and 5 to 9% of its time.
 
 **A failing check searches twice, mostly for nothing.** `check` finds `FramesBeforeSuccessor`
 on the 44th three-call history it admits, then searches again from the root keeping each
-history's way in, and replays the three calls of the trace:
+history's way in, and replays the three calls of the trace. The retained variant's one other
+replay builds its root, before either search:
 
 | Variant | Phase | Attempts | Accepted | Replays |
 | --- | --- | ---: | ---: | ---: |
-| original | first search | 1,692 | 947 | 1,830 |
+| original | first search, to the broken rule | 206 | 137 | 344 |
+| original | first search, after it | 1,486 | 810 | 1,486 |
 | original | second search | 1,692 | 947 | 1,830 |
 | original | trace | 3 | 3 | 3 |
-| retained | first search | 1,692 | 947 | 1,692 |
+| retained | first search, to the broken rule | 206 | 137 | 206 |
+| retained | first search, after it | 1,486 | 810 | 1,486 |
 | retained | second search | 1,692 | 947 | 1,692 |
 | retained | trace | 3 | 3 | 3 |
 
 Each search checks the rules of only 138 histories but offers all 1,548 calls of the 84
 two-call histories. After the broken rule, it expands the rest of that level only to learn
 whether any of its histories is quiet, which would be a shorter trace, and one accepted call
-answers that for each. Over both searches, offering those calls is 91% of the failing check's
-attempts, each a replay. [Stopping at the first accepted call](/quest/m1/check-quiet-early.md)
-would cut most of them.
+answers that for each. Those 1,486 calls a search, each a replay, are 88% of the failing
+check's attempts. [Stopping at the first accepted call](/quest/m1/check-quiet-early.md) would
+cut most of them.
 
 ## Reproduce
 
@@ -148,6 +153,6 @@ quest gate nix develop --command python3 bench/history-baseline/run.py > bench/h
 The runner downloads MoQ at the pinned revision, builds the scratch crate into
 `.tmp/kla-history-baseline`, runs the comparison, and fails if any listing differs from
 [expected.csv](expected.csv). It then runs `swole bench` from swole revision `123c9e7`, the
-first with Cargo 1.100's build directory layout, `--runs` times (default three; `0` skips
+first with Cargo 1.100's build directory layout, `--runs` times (default five; `0` skips
 timing), writing a row per benchmark and run. `--write-expected` records the listings again
 after an intended change.

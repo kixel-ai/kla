@@ -199,7 +199,7 @@ def summarize(report, run, writer):
 
 def main():
 	parser = argparse.ArgumentParser(description=__doc__)
-	parser.add_argument("--runs", type=int, default=3, help="swole runs, each timing every benchmark (0 skips timing)")
+	parser.add_argument("--runs", type=int, default=5, help="swole runs, each timing every benchmark (0 skips timing)")
 	parser.add_argument("--write-expected", action="store_true", help="record the listings as expected.csv")
 	args = parser.parse_args()
 	if args.runs < 0:
