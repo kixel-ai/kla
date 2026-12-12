@@ -1,10 +1,11 @@
-//! The workloads: MoQ's history models, as written and keeping `step`'s verdict, searched by kla.
+//! The workloads: MoQ's history models, as written and keeping `step`'s verdict, searched by kla's
+//! graph checker, and as history models searched by its history checker.
 
 use std::fmt;
 use std::hash::Hash;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use kla::{Explore, Stats};
+use kla::{Explore, History, Stats};
 use moq_net::{gaps_model as gaps, spans_model as spans};
 
 /// A history model: a state is the calls it accepted, replayed through MoQ's real producers.
@@ -12,6 +13,13 @@ pub trait Model: Explore<Event: Copy + Eq + Hash + Send + Sync> + fmt::Debug + S
 	/// The accepted calls.
 	fn history(&self) -> &[Self::Event];
 
+	/// The module's step attempts, accepted steps, and replays so far.
+	fn counters() -> Counters;
+}
+
+/// A history model: the root model, whose calls kla's history search replays through MoQ's real
+/// producers.
+pub trait Replayed: History<Event: Copy + Eq + Hash + fmt::Debug> + fmt::Debug {
 	/// The module's step attempts, accepted steps, and replays so far.
 	fn counters() -> Counters;
 }
@@ -66,6 +74,18 @@ model!(spans, spans::Retained);
 model!(gaps, gaps::Gaps);
 model!(gaps, gaps::Retained);
 
+impl Replayed for spans::Replayed {
+	fn counters() -> Counters {
+		spans::Spans::counters()
+	}
+}
+
+impl Replayed for gaps::Replayed {
+	fn counters() -> Counters {
+		gaps::Gaps::counters()
+	}
+}
+
 /// A model's root, at the depth and options its MoQ test checks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tree {
@@ -88,17 +108,37 @@ impl Tree {
 		}
 	}
 
-	/// Call `visit` with the root of this tree in `variant`, built in the call so a retained
-	/// root's replay counts.
+	/// The most calls a history holds.
+	pub fn depth(self) -> usize {
+		match self {
+			Tree::Spans => 4,
+			Tree::Overlap | Tree::Gaps => 3,
+		}
+	}
+
+	/// Call `visit` with the root of this tree in graph `variant`, built in the call so a
+	/// retained root's replay counts.
 	pub fn visit<V: Visit>(self, variant: Variant, visit: V) -> V::Output {
-		let spans = |depth, rules| spans::Spans::new(depth, rules);
+		let spans = |rules| spans::Spans::new(self.depth(), rules);
+		let gaps = || gaps::Gaps::new(2, self.depth());
 		match (self, variant) {
-			(Tree::Spans, Variant::Original) => visit.visit(spans(4, false)),
-			(Tree::Spans, Variant::Retained) => visit.visit(spans::Retained::new(spans(4, false))),
-			(Tree::Overlap, Variant::Original) => visit.visit(spans(3, true)),
-			(Tree::Overlap, Variant::Retained) => visit.visit(spans::Retained::new(spans(3, true))),
-			(Tree::Gaps, Variant::Original) => visit.visit(gaps::Gaps::new(2, 3)),
-			(Tree::Gaps, Variant::Retained) => visit.visit(gaps::Retained::new(gaps::Gaps::new(2, 3))),
+			(Tree::Spans, Variant::Original) => visit.visit(spans(false)),
+			(Tree::Spans, Variant::Retained) => visit.visit(spans::Retained::new(spans(false))),
+			(Tree::Overlap, Variant::Original) => visit.visit(spans(true)),
+			(Tree::Overlap, Variant::Retained) => visit.visit(spans::Retained::new(spans(true))),
+			(Tree::Gaps, Variant::Original) => visit.visit(gaps()),
+			(Tree::Gaps, Variant::Retained) => visit.visit(gaps::Retained::new(gaps())),
+			(_, Variant::History) => panic!("a history model is searched by `Tree::history`"),
+		}
+	}
+
+	/// Call `visit` with the root of this tree as a history model, and its depth.
+	pub fn history<V: VisitHistory>(self, visit: V) -> V::Output {
+		let spans = |rules| spans::Replayed::new(spans::Spans::new(self.depth(), rules));
+		match self {
+			Tree::Spans => visit.visit(spans(false), self.depth()),
+			Tree::Overlap => visit.visit(spans(true), self.depth()),
+			Tree::Gaps => visit.visit(gaps::Replayed::new(gaps::Gaps::new(2, self.depth())), self.depth()),
 		}
 	}
 }
@@ -110,22 +150,35 @@ pub trait Visit {
 	fn visit<M: Model>(self, root: M) -> Self::Output;
 }
 
-/// How a state checks its rules.
+/// Something to do with a tree's root as a history model, whichever model type it is.
+pub trait VisitHistory {
+	type Output;
+
+	fn visit<H: Replayed>(self, root: H, depth: usize) -> Self::Output;
+}
+
+/// How a history is searched and checks its rules.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Variant {
 	/// As MoQ wrote it: `step` replays to accept a call and `invariant` replays again.
 	Original,
 	/// `step`'s one replay also decides the rules, kept beside the history.
 	Retained,
+	/// kla's history search: one replay a call both accepts it and decides the rules, and
+	/// histories are kept as a tree rather than matched.
+	History,
 }
 
 impl Variant {
-	pub const ALL: [Variant; 2] = [Variant::Original, Variant::Retained];
+	pub const ALL: [Variant; 3] = [Variant::Original, Variant::Retained, Variant::History];
+	/// The variants kla's graph checker searches.
+	pub const GRAPH: [Variant; 2] = [Variant::Original, Variant::Retained];
 
 	fn name(self) -> &'static str {
 		match self {
 			Variant::Original => "original",
 			Variant::Retained => "retained",
+			Variant::History => "history",
 		}
 	}
 }
@@ -145,7 +198,8 @@ pub struct Case {
 	pub tree: Tree,
 	pub search: Search,
 	pub variant: Variant,
-	/// Match states by their full value rather than a 128-bit fingerprint.
+	/// Match states by their full value rather than a 128-bit fingerprint; a history search
+	/// matches nothing, so runs only without.
 	pub exact: bool,
 }
 
@@ -159,12 +213,16 @@ pub const SEARCHES: [(Tree, Search); 5] = [
 	(Tree::Overlap, Search::Check),
 ];
 
-/// Every search in every variant, with both kinds of matching.
+/// Every search in every variant, each graph search with both kinds of matching.
 pub fn cases() -> Vec<Case> {
 	let mut cases = Vec::new();
 	for (tree, search) in SEARCHES {
 		for variant in Variant::ALL {
-			for exact in [false, true] {
+			let matchings: &[bool] = match variant {
+				Variant::History => &[false],
+				Variant::Original | Variant::Retained => &[false, true],
+			};
+			for &exact in matchings {
 				cases.push(Case {
 					tree,
 					search,
@@ -183,8 +241,12 @@ impl fmt::Display for Case {
 			Search::Check => "check".to_string(),
 			Search::Find(rule) => format!("find-{rule}"),
 		};
-		let matching = if self.exact { "exact" } else { "128" };
-		write!(f, "{}-{search}-{}-{matching}", self.tree.name(), self.variant.name())
+		write!(f, "{}-{search}-{}", self.tree.name(), self.variant.name())?;
+		match (self.variant, self.exact) {
+			(Variant::History, _) => Ok(()),
+			(_, true) => write!(f, "-exact"),
+			(_, false) => write!(f, "-128"),
+		}
 	}
 }
 
@@ -229,6 +291,22 @@ pub fn search<M: Model>(root: M, search: Search, exact: bool) -> Verdict {
 	}
 }
 
+/// Search every history of `root` up to `depth` calls with kla's history search, as a case does.
+pub fn search_history<H: Replayed>(root: H, depth: usize, search: Search) -> Verdict {
+	let calls = |events: &[H::Event]| events.iter().map(|event| format!("{event:?}")).collect();
+	let histories = kla::history(root, depth);
+	match search {
+		Search::Check => match histories.check() {
+			Ok(stats) => Verdict::Pass(stats),
+			Err(broken) => Verdict::Broken(broken.rule, calls(&broken.events)),
+		},
+		Search::Find(rule) => match histories.find(|model, observation| model.invariant(observation) == Err(rule)) {
+			Ok(events) => Verdict::Found(calls(&events)),
+			Err(exhausted) => panic!("no history breaks {rule}: {exhausted}"),
+		},
+	}
+}
+
 /// Run `case`, counting what its model did.
 pub fn run(case: Case) -> Outcome {
 	struct Run(Search, bool);
@@ -241,13 +319,25 @@ pub fn run(case: Case) -> Outcome {
 		}
 	}
 
+	impl VisitHistory for Run {
+		type Output = Verdict;
+
+		fn visit<H: Replayed>(self, root: H, depth: usize) -> Verdict {
+			search_history(root, depth, self.0)
+		}
+	}
+
 	// Counted around building the root too, since a retained root replays its history.
 	let counters = || match case.tree {
 		Tree::Gaps => gaps::Gaps::counters(),
 		Tree::Spans | Tree::Overlap => spans::Spans::counters(),
 	};
 	let before = counters();
-	let verdict = case.tree.visit(case.variant, Run(case.search, case.exact));
+	let run = Run(case.search, case.exact);
+	let verdict = match case.variant {
+		Variant::History => case.tree.history(run),
+		Variant::Original | Variant::Retained => case.tree.visit(case.variant, run),
+	};
 	Outcome {
 		verdict,
 		counters: counters() - before,

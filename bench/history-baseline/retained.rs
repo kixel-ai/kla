@@ -66,7 +66,7 @@ impl Machine for Retained {
 
 	fn step(&mut self, op: Op, _: &mut Vec<()>) -> Result<(), Disabled> {
 		let observation = self.model.attempt(op)?;
-		self.verdict = self.model.rules(observation);
+		self.verdict = self.model.rules(&observation);
 		Ok(())
 	}
 
