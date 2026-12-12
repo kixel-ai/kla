@@ -72,7 +72,7 @@ Medians of five [swole](https://github.com/kixel-ai/swole) runs, each timing eve
 in its own process by wall clock, on an Apple M5 Pro under macOS 27.2 with Rust 1.100.1 and
 kla at `46be4fe`. Every run checked the listings above. See the individual runs in
 [results.csv](results.csv). Step attempts, accepted steps, and replays are the same in every
-run, and match `counts.txt`.
+run, and match `counts.txt`, except the failing check's (\* below).
 
 | Search | Variant | Attempts | Accepted | Replays | ms, 128-bit / exact | Peak heap KiB, 128-bit / exact |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
@@ -142,7 +142,7 @@ Each search checks the rules of only 138 histories. After the broken rule, it ex
 of that two-call level only to learn whether any of its histories is quiet, which would be a
 shorter trace, so it stops offering a history's calls at the first one accepted: 257 calls a
 search, where offering all of them took 1,486, then 88% of the failing check's 3,387 attempts.
-The verdict, trace and listings are unchanged, and the check now makes 929 attempts, 73% fewer.
+The verdict, trace, and history, refusal and witness listings are unchanged, and the check now makes 929 attempts, 73% fewer.
 
 ## Reproduce
 
