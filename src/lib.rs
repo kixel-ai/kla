@@ -1234,7 +1234,8 @@ fn search<M: Explore, C: Canonical<M>, K: Matching<C::Key>>(
 			return Search::Found(end(state));
 		}
 		if rules
-			&& quiet && let Err(rule) = state.quiet()
+			&& quiet
+			&& let Err(rule) = state.quiet()
 		{
 			return Search::Broken(rule, stats, end(state));
 		}
