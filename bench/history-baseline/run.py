@@ -1,0 +1,240 @@
+#!/usr/bin/env python3
+"""Check and time MoQ's history models against this checkout's kla, outside its dependency tree."""
+
+import argparse
+import csv
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+from urllib.request import urlopen
+
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+MOQ = "b73c6234dff349a078f9e9335f558624023250a1"
+# Past swole 0.1.3, which predates Cargo 1.100's build directory layout. Its runner and harness
+# must come from one revision.
+SWOLE = "123c9e7f25515c13e8a911a6f2648db0c7ef8a64"
+# The model each harness module wraps, and the constructor its test builds it with.
+MODELS = {
+	"spans": ("Spans", ""),
+	"gaps": ("Gaps", """
+impl Gaps {
+	pub fn new(keys: u64, depth: usize) -> Self {
+		Self { ops: Vec::new(), keys, depth }
+	}
+}
+"""),
+}
+# Harness code appended to each model's module, where it reaches the module's private items.
+RETAINED = HERE / "retained.rs"
+
+
+def command(*args, cwd, **kwargs):
+	return subprocess.run(args, cwd=cwd, check=True, **kwargs)
+
+
+def source_file(member, destination):
+	# The pinned Cargo build uses source files, while some repository links need Windows privileges.
+	if member.issym() or member.islnk():
+		return None
+	return tarfile.data_filter(member, destination)
+
+
+def replace_once(text, old, new, what):
+	if text.count(old) != 1:
+		raise ValueError(f"{what}: expected one {old!r}")
+	return text.replace(old, new)
+
+
+def split_step(text, name):
+	"""Split the model's `step` and `invariant` around the observation one replay returns."""
+	machine = re.compile(
+		r"(impl Machine for (\w+) \{\n\ttype Event = Op;\n\ttype Output = \(\);\n\n)"
+		r"\tfn step\(&mut self, op: Op, _: &mut Vec<\(\)>\) -> Result<\(\), Disabled> \{\n(.*?)\n\t\}\n\n"
+		r"\tfn invariant\(&self\) -> Result<\(\), &'static str> \{\n"
+		r"\t\tlet (.+?) = replay\(&self\.ops\)\.ok_or\(\"HistoryReplays\"\)\?;\n(.*?)\n\t\}\n\}\n",
+		re.DOTALL,
+	)
+	matches = list(machine.finditer(text))
+	if len(matches) != 1 or matches[0][2] != name:
+		raise ValueError(f"{name}: expected one Machine impl replaying in step and invariant")
+	head, _, step, observation, rules = matches[0].groups()
+	step = replace_once(step, "Some(_) => Ok(()),", "Some(observation) => Ok(observation),", f"{name} step")
+	split = f"""{head}\tfn step(&mut self, op: Op, _: &mut Vec<()>) -> Result<(), Disabled> {{
+		self.attempt(op).map(drop)
+	}}
+
+	fn invariant(&self) -> Result<(), &'static str> {{
+		let observation = replay(&self.ops).ok_or("HistoryReplays")?;
+		self.rules(observation)
+	}}
+}}
+
+impl {name} {{
+	/// Take `op` as `step` does, returning what the replay accepting it observed.
+	fn observe(&mut self, op: Op) -> Result<Observation, Disabled> {{
+{step}
+	}}
+
+	/// The rules `invariant` checks, on what a replay observed.
+	fn rules(&self, {observation}: Observation) -> Result<(), &'static str> {{
+{rules}
+	}}
+}}
+"""
+	return text[:matches[0].start()] + split + text[matches[0].end():]
+
+
+def harness_module(text, name, extra):
+	text = split_step(text, name)
+	replay = re.compile(r"(fn replay\(ops: &\[Op\]\) -> Option<(.+)> \{\n)")
+	found = replay.findall(text)
+	if len(found) != 1:
+		raise ValueError(f"{name}: expected one replay function")
+	text = replay.sub(r"\1\tREPLAYS.fetch_add(1, Ordering::Relaxed);\n", text)
+	text = replace_once(text, "\nenum Op {", "\npub enum Op {", name)
+	text = replace_once(text, f"\nstruct {name} {{", f"\npub struct {name} {{", name)
+	text = text.replace("\tfn new(depth:", "\tpub fn new(depth:")
+	retained = RETAINED.read_text(encoding="utf-8").replace("MODEL", name)
+	return f"{text}\ntype Observation = {found[0][1]};\n{extra}\n{retained}"
+
+
+def ungate(path, gate, item):
+	"""Build a test-only producer call the models make into the library."""
+	text = path.read_text(encoding="utf-8")
+	path.write_text(replace_once(text, gate + item, '#[cfg(feature = "async")]\n' + item, path.name), encoding="utf-8")
+
+
+def prepare(work):
+	snapshot = work / f"moq-{MOQ}"
+	if snapshot.exists():
+		shutil.rmtree(snapshot)
+	with urlopen(f"https://codeload.github.com/moq-dev/moq/tar.gz/{MOQ}") as response:
+		with tarfile.open(fileobj=response, mode="r|gz") as tar:
+			tar.extractall(work, filter=source_file)
+	manifest = snapshot / "Cargo.toml"
+	# moq-net's own tests already use kla: point every use at this checkout.
+	manifest.write_text(replace_once(
+		manifest.read_text(encoding="utf-8"), 'kla = "0.4.0"\n', f"kla = {{ path = {json.dumps(str(ROOT))} }}\n", "Cargo.toml",
+	), encoding="utf-8")
+	moq = snapshot / "rs" / "moq-net"
+	net = moq / "Cargo.toml"
+	# The models build into the library for the harness to call.
+	net.write_text(replace_once(
+		net.read_text(encoding="utf-8"), "[dependencies]\n", "[dependencies]\nkla = { workspace = true }\n", "moq-net",
+	), encoding="utf-8")
+	model = moq / "src" / "model"
+	modules = (model / "mod.rs").read_text(encoding="utf-8")
+	for module, (name, extra) in MODELS.items():
+		path = model / f"{module}_model.rs"
+		path.write_text(harness_module(path.read_text(encoding="utf-8"), name, extra), encoding="utf-8")
+		modules = replace_once(
+			modules, f'#[cfg(all(test, feature = "async"))]\nmod {module}_model;',
+			f'#[cfg(feature = "async")]\n#[doc(hidden)]\npub mod {module}_model;', "mod.rs",
+		)
+	(model / "mod.rs").write_text(modules, encoding="utf-8")
+	test = '#[cfg(all(test, feature = "async"))]\n'
+	ungate(model / "track" / "producer.rs", test, "\tpub(crate) fn create_group(")
+	ungate(model / "track" / "producer.rs", test, "\tpub(crate) fn evict(")
+	ungate(model / "track.rs", '#[cfg(any(test, feature = "fuzz"))]\n', "impl Info {\n\t/// A millisecond track")
+
+	# A member of MoQ's workspace, so its crates inherit their settings and pinned lockfile.
+	runner = snapshot / "rs" / "kla-history-baseline"
+	for name in ("src", "benches"):
+		shutil.copytree(HERE / name, runner / name)
+	(runner / "Cargo.toml").write_text(
+		'[package]\nname = "kla-history-baseline"\nversion = "0.0.0"\n'
+		'edition = "2024"\npublish = false\n\n[dependencies]\n'
+		'kla = { workspace = true }\nmoq-net = { path = "../moq-net", features = ["async"] }\n\n'
+		f'[dev-dependencies]\nswole = {{ git = "https://github.com/kixel-ai/swole", rev = "{SWOLE}" }}\n\n'
+		'[[bench]]\nname = "replay"\nharness = false\n\n[lints]\n',
+		encoding="utf-8",
+	)
+	return runner
+
+
+def check_expected(results):
+	"""Fail unless every listing the comparison wrote hashes as `expected.csv` records."""
+	rows = []
+	for path in sorted(results.glob("*.txt")):
+		data = path.read_bytes()
+		rows.append((path.name, data.count(b"\n"), hashlib.sha256(data).hexdigest()))
+	expected = HERE / "expected.csv"
+	with expected.open(newline="", encoding="utf-8") as file:
+		want = [(name, int(lines), digest) for name, lines, digest in list(csv.reader(file))[1:]]
+	if rows != want:
+		for row in sorted(set(rows) ^ set(want)):
+			print(f"{'got' if row in rows else 'expected'}: {row}", file=sys.stderr)
+		raise SystemExit(f"listings differ from {expected.relative_to(ROOT)}")
+	return rows
+
+
+# What each timed run records, per benchmark, from swole's report.
+MEASURES = (
+	("seconds", "time", 1e-9), ("user_seconds", "user time", 1e-9), ("peak_rss_bytes", "max RSS", 1),
+	("peak_heap_bytes", "peak_live_bytes", 1), ("allocations", "alloc_count", 1),
+	("attempts", "attempts", 1), ("accepted", "accepted", 1), ("replays", "replays", 1),
+)
+
+
+def summarize(report, run, writer):
+	"""Write one row a benchmark from one swole report."""
+	benchmarks = json.loads(report.read_text(encoding="utf-8"))["benchmarks"]
+	for name, measured in sorted(benchmarks.items()):
+		head = measured["head"]
+		case = re.search(r"::(\w+)(?:\[(.+)\])?$", name)
+		row = [case[2] or case[1], run]
+		for _, key, scale in MEASURES:
+			value = head.get(key, {}).get("value")
+			row.append("" if value is None else round(value * scale, 6) if scale != 1 else int(value))
+		writer.writerow(row)
+
+
+def main():
+	parser = argparse.ArgumentParser(description=__doc__)
+	parser.add_argument("--runs", type=int, default=3, help="swole runs, each timing every benchmark (0 skips timing)")
+	parser.add_argument("--write-expected", action="store_true", help="record the listings as expected.csv")
+	args = parser.parse_args()
+	if args.runs < 0:
+		parser.error("--runs must not be negative")
+	work = ROOT / ".tmp" / "kla-history-baseline"
+	work.mkdir(parents=True, exist_ok=True)
+	work = work.resolve()
+	runner = prepare(work)
+	target = work / "target"
+	results = work / "results"
+	if results.exists():
+		shutil.rmtree(results)
+	env = dict(os.environ, CARGO_TARGET_DIR=str(target))
+	command("cargo", "run", "--release", "--bin", "compare", "--", results, cwd=runner, env=env, stdout=sys.stderr)
+	if args.write_expected:
+		with (HERE / "expected.csv").open("w", newline="", encoding="utf-8") as file:
+			writer = csv.writer(file, lineterminator="\n")
+			writer.writerow(("listing", "lines", "sha256"))
+			for path in sorted(results.glob("*.txt")):
+				data = path.read_bytes()
+				writer.writerow((path.name, data.count(b"\n"), hashlib.sha256(data).hexdigest()))
+	check_expected(results)
+	if args.runs == 0:
+		return
+	writer = csv.writer(sys.stdout, lineterminator="\n")
+	writer.writerow(("case", "run", *(name for name, _, _ in MEASURES)))
+	for run in range(1, args.runs + 1):
+		report = work / f"swole-{run}.json"
+		command(
+			"nix", "run", f"github:kixel-ai/swole/{SWOLE}", "--", "bench", "--report", report,
+			"--", "-p", "kla-history-baseline", cwd=runner, env=env, stdout=sys.stderr,
+		)
+		summarize(report, run, writer)
+		sys.stdout.flush()
+
+
+if __name__ == "__main__":
+	main()
