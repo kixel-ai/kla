@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="600" height="220" viewBox="-5 -7 600 220" role="img" aria-labelledby="title desc">
+	<title id="title">kla</title>
+	<desc id="desc">An orange crab holds three connected states in the shape of a check mark.</desc>
+	<defs>
+		<linearGradient id="shell" x2="0" y2="1">
+			<stop stop-color="#ffac21"/>
+			<stop offset=".52" stop-color="#ff6417"/>
+			<stop offset="1" stop-color="#f1342e"/>
+		</linearGradient>
+		<g id="side" stroke="#10152c" stroke-linejoin="round" stroke-linecap="round" stroke-width="8">
+			<path fill="#f24827" d="M78 116 40 114 21 129 13 155 45 132 78 141 M83 140 46 147 35 165 34 187 60 163 93 158 M98 157 72 175 73 199 98 179 117 175"/>
+			<path fill="#ff8f20" d="M74 134 33 98 47 80 94 105Z"/>
+			<path fill="url(#shell)" d="M67 97C23 109-8 65 22 16L38 49 49 43 60 64C68 53 66 34 58 24 91 39 103 82 67 97Z"/>
+			<path fill="#ffe690" stroke="none" d="M21 35Q6 69 32 82 18 65 26 48Z"/>
+			<path fill="#ca2430" stroke="none" d="M33 88Q68 94 84 60 83 81 65 93 50 99 33 88"/>
+			<path fill="none" stroke-width="5" d="M60 64 49 74"/>
+		</g>
+		<g id="crab">
+			<use xlink:href="#side"/>
+			<use xlink:href="#side" transform="translate(248) scale(-1 1)"/>
+			<path fill="url(#shell)" stroke="#10152c" stroke-width="9" d="M124 78C176 78 198 95 196 123 194 154 156 182 124 182S54 154 52 123C50 95 72 78 124 78Z"/>
+			<path fill="#ffdf6c" d="M66 110Q75 86 124 86T182 110Q168 94 124 94T66 110"/>
+			<path fill="#10152c" d="M68 118Q68 99 90 101L124 107 158 101Q180 99 180 118C180 138 162 147 143 142L124 137 105 142C86 147 68 138 68 118Z"/>
+			<path fill="#fff7e4" d="M84 112 110 120C109 138 79 137 84 112ZM164 112 138 120C139 138 169 137 164 112Z"/>
+			<path fill="none" stroke="#10152c" stroke-width="6" stroke-linecap="round" d="M112 152Q122 162 137 150"/>
+			<path fill="none" stroke="#10152c" stroke-width="19" d="M99 34 119 53 157 15"/>
+			<path fill="none" stroke="#35e5c6" stroke-width="9" d="M99 34 119 53 157 15"/>
+			<g stroke="#10152c" stroke-width="6" fill="#52f3ce">
+				<circle cx="99" cy="34" r="10"/>
+				<circle cx="119" cy="53" r="10"/>
+				<circle cx="157" cy="15" r="10"/>
+			</g>
+		</g>
+		<path id="type" fill-rule="evenodd" d="M255 165 278 36H318L306 103 340 67H381L335 114 365 165H323L301 126 294 165Z
+			M375 165 398 36H438L415 165Z
+			M547 67 530 165H493L495 153Q482 168 462 168C439 168 426 150 431 121 437 88 458 64 486 64Q506 64 509 79L511 67Z
+			M501 116C503 104 499 97 489 97 480 97 472 105 470 117 468 128 472 135 482 135 491 135 499 128 501 116Z"/>
+	</defs>
+	<path fill="#fff8e8" stroke="#fff8e8" stroke-width="17" stroke-linejoin="round" d="M22 16 38 49 49 43 60 64Q71 51 58 24Q75 31 84 46L92 29Q99 20 119 38L149 8Q164 -1 166 19L142 48Q166 39 190 24Q179 44 188 64L199 43 210 49 226 16Q259 71 207 107L204 114 208 114 227 129 235 155 204 136 202 147 213 165 214 187 180 164 175 175 175 199 149 177Q124 188 99 177L73 199 73 175 68 164 34 187 35 165 46 147 44 136 13 155 21 129 40 114 44 114 41 107Q-11 71 22 16Z"/>
+	<use xlink:href="#crab"/>
+	<g stroke-linejoin="round" transform="translate(21)">
+		<use xlink:href="#type" y="6" fill="#fff8e8" stroke="#fff8e8" stroke-width="37"/>
+		<use xlink:href="#type" fill="#fff8e8" stroke="#fff8e8" stroke-width="30"/>
+		<use xlink:href="#type" y="6" fill="#10152c" stroke="#10152c" stroke-width="29"/>
+		<use xlink:href="#type" fill="#10152c" stroke="#10152c" stroke-width="21"/>
+		<path fill="#10152c" d="M347 110 393 84 383 165H373Z M451 100H505V145H451Z"/>
+		<use xlink:href="#type" x="-1.25" y="7" fill="url(#shell)"/>
+		<use xlink:href="#type" fill="#fff8e8"/>
+	</g>
+</svg>
