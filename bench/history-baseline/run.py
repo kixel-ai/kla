@@ -202,7 +202,9 @@ def summarize(report, run, writer):
 	for name, measured in sorted(benchmarks.items()):
 		head = measured["head"]
 		case = re.search(r"::(\w+)(?:\[(.+)\])?$", name)
-		row = [case[2] or case[1], run]
+		# A search is named by its case alone; other benchmarks with args keep their function's name.
+		label = case[1] if case[2] is None else case[2] if case[1] == "search" else f"{case[1]}[{case[2]}]"
+		row = [label, run]
 		for _, key, scale in MEASURES:
 			value = head.get(key, {}).get("value")
 			row.append("" if value is None else round(value * scale, 6) if scale != 1 else int(value))
@@ -213,6 +215,7 @@ def main():
 	parser = argparse.ArgumentParser(description=__doc__)
 	parser.add_argument("--runs", type=int, default=5, help="swole runs, each timing every benchmark (0 skips timing)")
 	parser.add_argument("--write-expected", action="store_true", help="record the listings as expected.csv")
+	parser.add_argument("--benchmarks", type=re.compile, help="time only the benchmarks whose names this regex finds")
 	args = parser.parse_args()
 	if args.runs < 0:
 		parser.error("--runs must not be negative")
@@ -236,12 +239,21 @@ def main():
 	check_expected(results)
 	if args.runs == 0:
 		return
+	swole = ("nix", "run", f"github:kixel-ai/swole/{SWOLE}", "--")
+	chosen = ()
+	if args.benchmarks:
+		listed = command(*swole, "list", "--", "-p", "klaw-history-baseline", cwd=runner, env=env, stdout=subprocess.PIPE, text=True)
+		names = [name for name in listed.stdout.splitlines() if args.benchmarks.search(name)]
+		if not names:
+			raise SystemExit(f"no benchmark matches {args.benchmarks.pattern!r}")
+		(work / "benchmarks.txt").write_text("".join(f"{name}\n" for name in names), encoding="utf-8")
+		chosen = ("--benchmarks", work / "benchmarks.txt")
 	writer = csv.writer(sys.stdout, lineterminator="\n")
 	writer.writerow(("case", "run", *(name for name, _, _ in MEASURES)))
 	for run in range(1, args.runs + 1):
 		report = work / f"swole-{run}.json"
 		command(
-			"nix", "run", f"github:kixel-ai/swole/{SWOLE}", "--", "bench", "--report", report,
+			*swole, "bench", "--report", report, *chosen,
 			"--", "-p", "klaw-history-baseline", cwd=runner, env=env, stdout=sys.stderr,
 		)
 		summarize(report, run, writer)

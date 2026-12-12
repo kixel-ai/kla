@@ -3,7 +3,8 @@
 
 use std::fmt;
 use std::hash::Hash;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::num::NonZeroUsize;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use klaw::{Explore, History, Stats};
 use moq_net::{gaps_model as gaps, spans_model as spans};
@@ -19,7 +20,7 @@ pub trait Model: Explore<Event: Copy + Eq + Hash + Send + Sync> + fmt::Debug + S
 
 /// A history model: the root model, whose calls klaw's history search replays through MoQ's real
 /// producers.
-pub trait Replayed: History<Event: Copy + Eq + Hash + fmt::Debug> + fmt::Debug {
+pub trait Replayed: History<Event: Copy + Eq + Hash + fmt::Debug + Send + Sync> + fmt::Debug + Sync {
 	/// The module's step attempts, accepted steps, and replays so far.
 	fn counters() -> Counters;
 }
@@ -201,7 +202,14 @@ pub struct Case {
 	/// Match states by their full value rather than a 128-bit fingerprint; a history search
 	/// matches nothing, so runs only without.
 	pub exact: bool,
+	/// The threads a history search runs on, through [`Histories::threads`](klaw::Histories::threads),
+	/// or `None` for the default one-thread search.
+	pub threads: Option<NonZeroUsize>,
 }
+
+/// The threads each history search also runs on, beside the default one-thread search: few
+/// enough to leave the rest of a shared host alone.
+pub const THREADS: [usize; 3] = [2, 4, 8];
 
 /// The searches: each passing tree checked, then each overlap witness found, then the first
 /// overlap a check stops at and searches again for.
@@ -228,7 +236,19 @@ pub fn cases() -> Vec<Case> {
 					search,
 					variant,
 					exact,
+					threads: None,
 				});
+			}
+			if variant == Variant::History {
+				for n in THREADS {
+					cases.push(Case {
+						tree,
+						search,
+						variant,
+						exact: false,
+						threads: NonZeroUsize::new(n),
+					});
+				}
 			}
 		}
 	}
@@ -242,10 +262,11 @@ impl fmt::Display for Case {
 			Search::Find(rule) => format!("find-{rule}"),
 		};
 		write!(f, "{}-{search}-{}", self.tree.name(), self.variant.name())?;
-		match (self.variant, self.exact) {
-			(Variant::History, _) => Ok(()),
-			(_, true) => write!(f, "-exact"),
-			(_, false) => write!(f, "-128"),
+		match (self.variant, self.exact, self.threads) {
+			(Variant::History, _, Some(n)) => write!(f, "-t{n}"),
+			(Variant::History, _, None) => Ok(()),
+			(_, true, _) => write!(f, "-exact"),
+			(_, false, _) => write!(f, "-128"),
 		}
 	}
 }
@@ -291,25 +312,37 @@ pub fn search<M: Model>(root: M, search: Search, exact: bool) -> Verdict {
 	}
 }
 
-/// Search every history of `root` up to `depth` calls with klaw's history search, as a case does.
-pub fn search_history<H: Replayed>(root: H, depth: usize, search: Search) -> Verdict {
+/// Search every history of `root` up to `depth` calls with klaw's history search, on `threads`
+/// where set, as a case does.
+pub fn search_history<H: Replayed>(root: H, depth: usize, search: Search, threads: Option<NonZeroUsize>) -> Verdict {
 	let calls = |events: &[H::Event]| events.iter().map(|event| format!("{event:?}")).collect();
 	let histories = klaw::history(root, depth);
-	match search {
-		Search::Check => match histories.check() {
-			Ok(stats) => Verdict::Pass(stats),
-			Err(broken) => Verdict::Broken(broken.rule, calls(&broken.events)),
-		},
-		Search::Find(rule) => match histories.find(|model, observation| model.invariant(observation) == Err(rule)) {
-			Ok(events) => Verdict::Found(calls(&events)),
-			Err(unreached) => panic!("no history breaks {rule}: {unreached}"),
-		},
+	// The one-thread and threaded searches are different types with the same methods.
+	macro_rules! run {
+		($histories:expr) => {
+			match search {
+				Search::Check => match $histories.check() {
+					Ok(stats) => Verdict::Pass(stats),
+					Err(broken) => Verdict::Broken(broken.rule, calls(&broken.events)),
+				},
+				Search::Find(rule) => {
+					match $histories.find(|model, observation| model.invariant(observation) == Err(rule)) {
+						Ok(events) => Verdict::Found(calls(&events)),
+						Err(unreached) => panic!("no history breaks {rule}: {unreached}"),
+					}
+				}
+			}
+		};
+	}
+	match threads {
+		None => run!(histories),
+		Some(n) => run!(histories.threads(n)),
 	}
 }
 
 /// Run `case`, counting what its model did.
 pub fn run(case: Case) -> Outcome {
-	struct Run(Search, bool);
+	struct Run(Search, bool, Option<NonZeroUsize>);
 
 	impl Visit for Run {
 		type Output = Verdict;
@@ -323,7 +356,7 @@ pub fn run(case: Case) -> Outcome {
 		type Output = Verdict;
 
 		fn visit<H: Replayed>(self, root: H, depth: usize) -> Verdict {
-			search_history(root, depth, self.0)
+			search_history(root, depth, self.0, self.2)
 		}
 	}
 
@@ -333,7 +366,7 @@ pub fn run(case: Case) -> Outcome {
 		Tree::Spans | Tree::Overlap => spans::Spans::counters(),
 	};
 	let before = counters();
-	let run = Run(case.search, case.exact);
+	let run = Run(case.search, case.exact, case.threads);
 	let verdict = match case.variant {
 		Variant::History => case.tree.history(run),
 		Variant::Original | Variant::Retained => case.tree.visit(case.variant, run),
@@ -377,4 +410,28 @@ pub fn spans_replayed() -> Vec<Vec<spans::Op>> {
 /// The histories a check of the gap tree replays.
 pub fn gaps_replayed() -> Vec<Vec<gaps::Op>> {
 	replayed(gaps::Gaps::new(2, 3))
+}
+
+/// Replay each of `histories` once on `threads` threads without klaw, each thread claiming the
+/// next few as it finishes: the most a threaded search replaying them could gain.
+pub fn replay_on<E: Sync>(histories: &[Vec<E>], threads: usize, accepts: fn(&[E]) -> bool) -> usize {
+	const GRAIN: usize = 16;
+	let cursor = AtomicUsize::new(0);
+	std::thread::scope(|scope| {
+		let handles: Vec<_> = (0..threads)
+			.map(|_| {
+				scope.spawn(|| {
+					let mut accepted = 0;
+					loop {
+						let start = cursor.fetch_add(GRAIN, Ordering::Relaxed);
+						let Some(claimed) = histories.get(start..(start + GRAIN).min(histories.len())) else {
+							return accepted;
+						};
+						accepted += claimed.iter().filter(|ops| accepts(ops)).count();
+					}
+				})
+			})
+			.collect();
+		handles.into_iter().map(|handle| handle.join().unwrap()).sum()
+	})
 }

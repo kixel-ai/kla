@@ -26,7 +26,8 @@
 //! [`max_depth`](Checker::max_depth) stop a search that outgrows what it was meant to cover
 //! with a trace into the excess, rather than letting it exhaust memory.
 //! [`parallel`](Checker::parallel) and [`threads`](Checker::threads) run `check` and `find` on
-//! several threads for the same verdict and trace, given a `Send + Sync` machine.
+//! several threads for the same verdict and trace, given a `Send + Sync` machine, as
+//! [`Histories::threads`] does for a `Sync` history model.
 //! [`canonical`](Checker::canonical) matches states by a key, visiting one state of each set
 //! sharing it, so a machine with interchangeable parts checks one arrangement of each.
 //!
@@ -458,7 +459,7 @@ pub struct Checker<M, S = Full, C = Identity> {
 }
 
 /// A [`Checker`] that searches on one thread, and so may run [`live`](Checker::live) unless
-/// [`canonical`](Checker::canonical).
+/// [`canonical`](Checker::canonical), or a [`Histories`] search on one thread.
 #[derive(Clone, Copy, Debug)]
 pub struct Full;
 
@@ -468,11 +469,12 @@ pub struct Full;
 pub struct Identity;
 
 /// A [`Checker`] that runs only safety searches, [`check`](Checker::check) and
-/// [`find`](Checker::find), on [several threads](Checker::threads).
+/// [`find`](Checker::find), on [several threads](Checker::threads), or a [`Histories`] search
+/// on [several threads](Histories::threads).
 #[derive(Clone, Copy, Debug)]
 pub struct Safety {
 	threads: NonZeroUsize,
-	/// The states in a level worth another thread, which tests lower to 1.
+	/// The states or histories in a level worth another thread, which tests lower to 1.
 	spread: usize,
 }
 

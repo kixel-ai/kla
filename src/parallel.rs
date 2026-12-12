@@ -291,7 +291,7 @@ where
 
 /// Stops the pass if the thread holding it panics, so the other threads stop too rather than
 /// finish the level first.
-struct Halt<'a>(&'a AtomicBool);
+pub(crate) struct Halt<'a>(pub(crate) &'a AtomicBool);
 
 impl Drop for Halt<'_> {
 	fn drop(&mut self) {

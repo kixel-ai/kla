@@ -1,12 +1,14 @@
 //! The history search checked two independent ways: against a brute-force enumeration of
 //! every event sequence over a small alphabet, and against the graph checker on a machine
 //! whose state is the full history. Graph machines that merge equal observations or check a
-//! history twice show the comparisons catch both.
+//! history twice show the comparisons catch both. On several threads, it must report exactly
+//! what one thread does, however the threads finish.
 
-use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
 
 use super::*;
 use crate::{Error, Explore, Machine, checker};
@@ -112,20 +114,26 @@ struct Log {
 /// `model`, logging every replay and invariant check into a log the test keeps.
 struct Recorded<P> {
 	model: P,
-	log: Rc<RefCell<Log>>,
+	log: Arc<Mutex<Log>>,
 }
 
 impl<P: Probe> Recorded<P> {
-	fn new(model: P) -> (Self, Rc<RefCell<Log>>) {
-		let log = Rc::default();
+	fn new(model: P) -> (Self, Arc<Mutex<Log>>) {
+		let log = Arc::default();
 		(
 			Self {
 				model,
-				log: Rc::clone(&log),
+				log: Arc::clone(&log),
 			},
 			log,
 		)
 	}
+}
+
+/// The log of a search that has dropped its model.
+fn unwrap(log: Arc<Mutex<Log>>) -> Log {
+	let log = Arc::try_unwrap(log).expect("the search dropped the model");
+	log.into_inner().expect("no replay panicked")
 }
 
 impl<P: Probe> History for Recorded<P> {
@@ -138,13 +146,13 @@ impl<P: Probe> History for Recorded<P> {
 
 	fn replay(&self, history: &[u8]) -> Result<P::Observation, Disabled> {
 		let result = self.model.replay(history);
-		let mut log = self.log.borrow_mut();
+		let mut log = self.log.lock().unwrap();
 		log.replays.entry(history.to_vec()).or_insert((0, result.is_ok())).0 += 1;
 		result
 	}
 
 	fn invariant(&self, observation: &P::Observation) -> Result<(), &'static str> {
-		self.log.borrow_mut().invariants += 1;
+		self.log.lock().unwrap().invariants += 1;
 		self.model.invariant(observation)
 	}
 }
@@ -465,7 +473,7 @@ impl<P: Probe> Explore for Graphed<P> {
 }
 
 /// A graph check of `model` as a [`Graphed`] machine, as `check` returns it.
-fn graph_check<P: Probe>(model: P, depth: usize, variant: Variant) -> (Result<Stats, Broken<u8>>, Rc<RefCell<Log>>) {
+fn graph_check<P: Probe>(model: P, depth: usize, variant: Variant) -> (Result<Stats, Broken<u8>>, Arc<Mutex<Log>>) {
 	let (model, log) = Recorded::new(model);
 	let result = match checker(Graphed::new(Rc::new(model), depth, variant)).exact().check() {
 		Ok(stats) => Ok(stats),
@@ -489,19 +497,81 @@ fn graph_find<P: Probe>(model: P, depth: usize) -> Option<Vec<u8>> {
 fn check<P: Probe>(model: P, depth: usize) -> (Result<Stats, Broken<u8>>, Log) {
 	let (model, log) = Recorded::new(model);
 	let result = history(model, depth).check();
-	(
-		result,
-		Rc::try_unwrap(log).expect("the search dropped the model").into_inner(),
-	)
+	(result, unwrap(log))
 }
 
 fn find<P: Probe>(model: P, depth: usize) -> (Result<Vec<u8>, Unreached>, Log) {
 	let (model, log) = Recorded::new(model);
 	let result = history(model, depth).find(|model, observation| model.goal(observation));
-	(
-		result,
-		Rc::try_unwrap(log).expect("the search dropped the model").into_inner(),
-	)
+	(result, unwrap(log))
+}
+
+/// A search of `model` on `threads` threads, each level spread over all of them however few
+/// histories it holds.
+fn on<H: History + Sync>(model: H, depth: usize, threads: usize) -> Histories<H, Safety>
+where
+	H::Event: Send + Sync,
+{
+	Histories {
+		model,
+		depth,
+		searches: Safety {
+			threads: NonZeroUsize::new(threads).unwrap(),
+			spread: 1,
+		},
+	}
+}
+
+fn check_on<P: Probe + Sync>(model: P, depth: usize, threads: usize) -> (Result<Stats, Broken<u8>>, Log) {
+	let (model, log) = Recorded::new(model);
+	let result = on(model, depth, threads).check();
+	(result, unwrap(log))
+}
+
+fn find_on<P: Probe + Sync>(model: P, depth: usize, threads: usize) -> (Result<Vec<u8>, Unreached>, Log) {
+	let (model, log) = Recorded::new(model);
+	let result = on(model, depth, threads).find(|model, observation| model.goal(observation));
+	(result, unwrap(log))
+}
+
+/// Whether a `check` replayed what it must: when it passes, exactly the accepted and refused
+/// histories and an invariant check for each accepted one, and in any case none twice.
+fn expect_checked<P: Probe>(
+	oracle: &Oracle,
+	model: &P,
+	result: &Result<Stats, Broken<u8>>,
+	log: &Log,
+) -> Result<(), String> {
+	oracle.expect_check(model, result)?;
+	if result.is_ok() {
+		oracle.expect_coverage(log)?;
+		if log.invariants != oracle.accepted.len() {
+			return Err(format!("{} invariant checks", log.invariants));
+		}
+	} else if log.replays.values().any(|&(n, _)| n > 1) {
+		return Err("replayed twice".to_string());
+	}
+	Ok(())
+}
+
+/// Whether a `find` replayed what it must: when it finds nothing, exactly the accepted and
+/// refused histories, in any case none twice, and no rule.
+fn expect_found<P: Probe>(
+	oracle: &Oracle,
+	model: &P,
+	result: &Result<Vec<u8>, Unreached>,
+	log: &Log,
+) -> Result<(), String> {
+	oracle.expect_find(model, result)?;
+	match result {
+		Err(_) => oracle.expect_coverage(log)?,
+		Ok(_) if log.replays.values().any(|&(n, _)| n > 1) => return Err("replayed twice".to_string()),
+		Ok(_) => {}
+	}
+	if log.invariants != 0 {
+		return Err("find checks no rules".to_string());
+	}
+	Ok(())
 }
 
 const SEEDS: u64 = 1500;
@@ -546,19 +616,7 @@ fn verdicts_match_every_small_history() {
 
 			let (checked, log) = check(Tiny { seed }, depth);
 			tally(&mut seen, kind(&checked));
-			let complete = checked.is_ok();
-			let verdict = oracle.expect_check(&Tiny { seed }, &checked).and_then(|()| {
-				if complete {
-					oracle.expect_coverage(&log)?;
-					if log.invariants != oracle.accepted.len() {
-						return Err(format!("{} invariant checks", log.invariants));
-					}
-				} else if log.replays.values().any(|&(n, _)| n > 1) {
-					return Err("replayed twice".to_string());
-				}
-				Ok(())
-			});
-			if let Err(error) = verdict {
+			if let Err(error) = expect_checked(&oracle, &Tiny { seed }, &checked, &log) {
 				panic!("check: {error}\n{}", context());
 			}
 			let (graph, _) = graph_check(Tiny { seed }, depth, Variant::Exact);
@@ -578,15 +636,9 @@ fn verdicts_match_every_small_history() {
 					Err(_) => "unreached".to_string(),
 				},
 			);
-			let verdict = oracle.expect_find(&Tiny { seed }, &found).and_then(|()| match &found {
-				Err(_) => oracle.expect_coverage(&log),
-				Ok(_) if log.replays.values().any(|&(n, _)| n > 1) => Err("replayed twice".to_string()),
-				Ok(_) => Ok(()),
-			});
-			if let Err(error) = verdict {
+			if let Err(error) = expect_found(&oracle, &Tiny { seed }, &found, &log) {
 				panic!("find: {error}\n{}", context());
 			}
-			assert_eq!(log.invariants, 0, "find checks no rules");
 			assert_eq!(
 				found.ok(),
 				graph_find(Tiny { seed }, depth),
@@ -625,7 +677,7 @@ fn comparisons_catch_merged_and_rechecked_histories() {
 			let caught = oracle
 				.expect_check(&Tiny { seed }, &result)
 				.and_then(|()| match result {
-					Ok(_) => oracle.expect_coverage(&log.borrow()),
+					Ok(_) => oracle.expect_coverage(&log.lock().unwrap()),
 					Err(_) => Ok(()),
 				});
 			merged += usize::from(caught.is_err());
@@ -634,7 +686,7 @@ fn comparisons_catch_merged_and_rechecked_histories() {
 			if result.is_ok() {
 				passes += 1;
 				let caught = oracle
-					.expect_coverage(&log.borrow())
+					.expect_coverage(&log.lock().unwrap())
 					.expect_err("a second replay is caught");
 				assert!(caught.contains("replayed twice"), "{caught}");
 			}
@@ -647,7 +699,7 @@ fn comparisons_catch_merged_and_rechecked_histories() {
 	let (result, log) = graph_check(Offers, 1, Variant::Exact);
 	assert!(result.is_ok());
 	let caught = Oracle::new(&Offers, 1)
-		.expect_coverage(&log.borrow())
+		.expect_coverage(&log.lock().unwrap())
 		.expect_err("caught");
 	assert_eq!(caught, "replayed twice: [[0], [2]]");
 }
@@ -959,4 +1011,310 @@ fn find_witnesses_a_broken_rule_and_goes_past_it() {
 	assert_eq!(broken.to_string(), "AtMostLimit broken after 3 events: [(), (), ()]");
 	let error: Box<dyn std::error::Error> = Box::new(broken);
 	assert!(error.to_string().starts_with("AtMostLimit"));
+}
+
+/// Every small drawn model at every depth up to three, on one to eight threads with every
+/// level spread over all of them, so each parent is its own claim and every refusal and
+/// broken rule falls on a boundary between threads: `check` and `find` report exactly what
+/// one thread does, and what the enumeration says, and replay no history twice.
+#[test]
+fn threads_report_what_one_thread_does() {
+	for seed in 0..SEEDS / 3 {
+		for depth in 0..=3 {
+			let oracle = Oracle::new(&Tiny { seed }, depth);
+			let (one, _) = check(Tiny { seed }, depth);
+			let (one_found, _) = find(Tiny { seed }, depth);
+			for threads in [1, 2, 3, 8] {
+				let context = || format!("seed {seed} depth {depth} threads {threads}: {oracle:?}");
+				let (checked, log) = check_on(Tiny { seed }, depth, threads);
+				assert_eq!(checked, one, "check differs from one thread: {}", context());
+				if let Err(error) = expect_checked(&oracle, &Tiny { seed }, &checked, &log) {
+					panic!("check: {error}\n{}", context());
+				}
+				let (found, log) = find_on(Tiny { seed }, depth, threads);
+				assert_eq!(found, one_found, "find differs from one thread: {}", context());
+				if let Err(error) = expect_found(&oracle, &Tiny { seed }, &found, &log) {
+					panic!("find: {error}\n{}", context());
+				}
+			}
+		}
+	}
+}
+
+/// A drawn model offering each of eight events in a drawn order, wide enough that a level holds
+/// hundreds of histories and each thread claims several parents at once.
+struct Wide {
+	seed: u64,
+}
+
+impl History for Wide {
+	type Event = u8;
+	type Observation = (bool, bool);
+
+	fn events(&self, history: &[u8], out: &mut Vec<u8>) {
+		out.extend(0..8);
+		if draw(self.seed, history, 10).is_multiple_of(2) {
+			out.reverse();
+		}
+	}
+
+	fn replay(&self, history: &[u8]) -> Result<(bool, bool), Disabled> {
+		if !history.is_empty() && draw(self.seed, history, 20).is_multiple_of(6) {
+			return Err(Disabled);
+		}
+		let bad = history.len() > 2 && draw(self.seed, history, 31).is_multiple_of(5000);
+		let goal = history.len() > 2 && draw(self.seed, history, 33).is_multiple_of(3000);
+		Ok((bad, goal))
+	}
+
+	fn invariant(&self, &(bad, _): &(bool, bool)) -> Result<(), &'static str> {
+		if bad { Err("Bad") } else { Ok(()) }
+	}
+}
+
+impl Probe for Wide {
+	fn goal(&self, &(_, goal): &(bool, bool)) -> bool {
+		goal
+	}
+
+	fn key(&self, _: &(bool, bool)) -> u64 {
+		0
+	}
+}
+
+/// Levels of hundreds of histories, which each thread claims several at a time: `check` and
+/// `find` on several threads report what one thread does, and a passing or unreached search
+/// replays exactly the histories one thread does, each once.
+#[test]
+fn threads_claiming_several_parents_report_what_one_thread_does() {
+	let (mut wide, mut stopped) = (0, 0);
+	for seed in 0..40 {
+		let depth = 4;
+		let (one, one_log) = check(Wide { seed }, depth);
+		let (one_found, one_found_log) = find(Wide { seed }, depth);
+		// Two threads claim a level's parents 32nds of it at a time.
+		wide += usize::from(one.as_ref().is_ok_and(|stats| stats.queue >= 2 * 32 * 2));
+		stopped += usize::from(one.is_err()) + usize::from(one_found.is_ok());
+		for threads in [2, 3, 8] {
+			let (checked, log) = check_on(Wide { seed }, depth, threads);
+			assert_eq!(checked, one, "seed {seed} threads {threads}");
+			let (found, found_log) = find_on(Wide { seed }, depth, threads);
+			assert_eq!(found, one_found, "seed {seed} threads {threads}");
+			for (complete, log, one_log) in [
+				(checked.is_ok(), &log, &one_log),
+				(found.is_err(), &found_log, &one_found_log),
+			] {
+				assert!(log.replays.values().all(|&(n, _)| n == 1), "seed {seed}");
+				if complete {
+					assert_eq!(log.replays, one_log.replays, "seed {seed} threads {threads}");
+				}
+			}
+		}
+	}
+	assert!(wide >= 10, "{wide}");
+	assert!(stopped >= 10, "{stopped}");
+}
+
+/// A scripted model whose replay of one history may wait until another history's rule is
+/// checked or its replay refused, so a thread holding a later history finishes first.
+struct Gated {
+	script: Script,
+	/// The history whose replay waits, and the one it waits for.
+	hold: Option<(&'static [u8], &'static [u8])>,
+	/// Each history whose rule was checked or whose replay was refused, in the order they
+	/// finished.
+	finished: Mutex<Vec<Vec<u8>>>,
+	changed: Condvar,
+}
+
+/// What a [`Gated`] model offers, which rules its histories break, and which it refuses.
+#[derive(Clone, Copy)]
+struct Script {
+	offers: fn(&[u8]) -> &'static [u8],
+	rules: fn(&[u8]) -> Result<(), &'static str>,
+	refused: fn(&[u8]) -> bool,
+}
+
+impl Gated {
+	fn new(script: Script, hold: Option<(&'static [u8], &'static [u8])>) -> Self {
+		Self {
+			script,
+			hold,
+			finished: Mutex::default(),
+			changed: Condvar::new(),
+		}
+	}
+
+	fn finish(&self, history: &[u8]) {
+		self.finished.lock().unwrap().push(history.to_vec());
+		self.changed.notify_all();
+	}
+
+	/// The rules of `history`, recorded as finished.
+	fn judge(&self, history: &[u8]) -> Result<(), &'static str> {
+		let verdict = (self.script.rules)(history);
+		self.finish(history);
+		verdict
+	}
+}
+
+impl History for Gated {
+	type Event = u8;
+	/// The history replayed.
+	type Observation = Vec<u8>;
+
+	fn events(&self, history: &[u8], out: &mut Vec<u8>) {
+		out.extend((self.script.offers)(history));
+	}
+
+	fn replay(&self, history: &[u8]) -> Result<Vec<u8>, Disabled> {
+		if let Some((held, until)) = self.hold
+			&& history == held
+		{
+			let finished = self.finished.lock().unwrap();
+			// Only a search that never runs the two histories at once waits this long.
+			let (finished, waited) = (self.changed)
+				.wait_timeout_while(finished, Duration::from_secs(60), |finished| {
+					!finished.iter().any(|done| done == until)
+				})
+				.unwrap();
+			assert!(!waited.timed_out(), "{until:?} never finished");
+			drop(finished);
+		}
+		if (self.script.refused)(history) {
+			self.finish(history);
+			return Err(Disabled);
+		}
+		Ok(history.to_vec())
+	}
+
+	fn invariant(&self, history: &Vec<u8>) -> Result<(), &'static str> {
+		self.judge(history)
+	}
+}
+
+/// A model the test keeps a handle to while a search owns it.
+struct Shared<H>(Arc<H>);
+
+impl<H: History> History for Shared<H> {
+	type Event = H::Event;
+	type Observation = H::Observation;
+
+	fn events(&self, history: &[H::Event], out: &mut Vec<H::Event>) {
+		self.0.events(history, out);
+	}
+
+	fn replay(&self, history: &[H::Event]) -> Result<H::Observation, Disabled> {
+		self.0.replay(history)
+	}
+
+	fn invariant(&self, observation: &H::Observation) -> Result<(), &'static str> {
+		self.0.invariant(observation)
+	}
+}
+
+/// `script` held as `hold` says, searched on two threads, one for each history of one event,
+/// and the histories that finished, in order.
+fn held<T>(
+	script: Script,
+	hold: (&'static [u8], &'static [u8]),
+	search: impl FnOnce(Histories<Shared<Gated>, Safety>) -> T,
+) -> (T, Vec<Vec<u8>>) {
+	let model = Arc::new(Gated::new(script, Some(hold)));
+	let result = search(on(Shared(Arc::clone(&model)), 2, 2));
+	(result, model.finished.lock().unwrap().clone())
+}
+
+/// Two histories of two events breaking rules, `[0, 5]` breaking `First` and `[1, 6]`
+/// breaking `Second`, the second checked first: `check` and `find` still return the first,
+/// as one thread does, where taking the first thread to finish would return the second.
+#[test]
+fn the_first_history_wins_whichever_thread_finishes_first() {
+	let script = Script {
+		offers: |history| match history {
+			[] => &[0, 1],
+			[0] => &[5],
+			[1] => &[6],
+			_ => &[],
+		},
+		rules: |history| match history {
+			[0, 5] => Err("First"),
+			[1, 6] => Err("Second"),
+			_ => Ok(()),
+		},
+		refused: |_| false,
+	};
+	let hold = (&[0, 5][..], &[1, 6][..]);
+	let first = Broken {
+		rule: "First",
+		events: vec![0, 5],
+	};
+	assert_eq!(history(Gated::new(script, None), 2).check(), Err(first.clone()));
+	let (checked, finished) = held(script, hold, |search| search.check());
+	assert_eq!(checked, Err(first));
+	let order = |finished: &[Vec<u8>]| finished.iter().rev().take(2).rev().cloned().collect::<Vec<_>>();
+	assert_eq!(
+		order(&finished),
+		[vec![1, 6], vec![0, 5]],
+		"the later history finished first"
+	);
+
+	let goal = |model: &Shared<Gated>, history: &Vec<u8>| model.0.judge(history).is_err();
+	let one = history(Gated::new(script, None), 2).find(|model, history| model.judge(history).is_err());
+	assert_eq!(one, Ok(vec![0, 5]));
+	let (found, finished) = held(script, hold, |search| search.find(goal));
+	assert_eq!(found, one);
+	assert_eq!(order(&finished), [vec![1, 6], vec![0, 5]]);
+}
+
+/// A later parent's deadlock at one event, found only after a child of an earlier parent breaks
+/// a rule at two: the shorter deadlock still wins, as on one thread.
+#[test]
+fn a_deadlock_found_last_still_wins() {
+	let script = Script {
+		offers: |history| match history {
+			[] => &[0, 1],
+			[0] => &[5],
+			[1] => &[7],
+			_ => &[],
+		},
+		rules: |history| if history == [0, 5] { Err("Bad") } else { Ok(()) },
+		refused: |history| history == [1, 7],
+	};
+	let deadlock = Broken {
+		rule: "Deadlock",
+		events: vec![1],
+	};
+	assert_eq!(history(Gated::new(script, None), 2).check(), Err(deadlock.clone()));
+	let (checked, finished) = held(script, (&[1, 7], &[0, 5]), |search| search.check());
+	assert_eq!(checked, Err(deadlock));
+	let at = |history: &[u8]| finished.iter().position(|done| done == history).unwrap();
+	assert!(
+		at(&[0, 5]) < at(&[1, 7]),
+		"the broken rule finished first: {finished:?}"
+	);
+}
+
+#[test]
+#[should_panic(expected = "a replay panicked")]
+fn a_panic_on_any_thread_reaches_the_caller() {
+	struct Poisoned;
+	impl History for Poisoned {
+		type Event = u8;
+		type Observation = ();
+
+		fn events(&self, history: &[u8], out: &mut Vec<u8>) {
+			match history {
+				[] => out.extend([0, 1, 2, 3]),
+				[_] => out.push(0),
+				_ => {}
+			}
+		}
+
+		fn replay(&self, history: &[u8]) -> Result<(), Disabled> {
+			assert_ne!(history, [2, 0], "a replay panicked");
+			Ok(())
+		}
+	}
+	let _ = on(Poisoned, 2, 4).check();
 }

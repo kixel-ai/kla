@@ -4,12 +4,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Write as _};
 use std::hash::{Hash, Hasher};
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use klaw::{Disabled, Explore, History, Machine};
 use klaw_history_baseline::{
-	Case, Counters, Model, Replayed, SEARCHES, Search, Tree, Variant, Verdict, Visit, VisitHistory, cases,
+	Case, Counters, Model, Replayed, SEARCHES, Search, THREADS, Tree, Variant, Verdict, Visit, VisitHistory, cases,
 	gaps_replayed, run, search, search_history, spans_replayed,
 };
 
@@ -348,29 +349,35 @@ impl<H: Replayed> Replayed for RecordedHistory<H> {
 	}
 }
 
-/// Search `root` with klaw's history search, recording it, and return what it saw beside the
-/// verdict.
-fn recorded_history<H: Replayed>(root: H, depth: usize, search: Search) -> (Verdict, Log) {
+/// Search `root` with klaw's history search on `threads`, recording it, and return what it saw
+/// beside the verdict.
+fn recorded_history<H: Replayed>(
+	root: H,
+	depth: usize,
+	search: Search,
+	threads: Option<NonZeroUsize>,
+) -> (Verdict, Log) {
 	let log = Arc::new(Mutex::new(Log::default()));
 	let root = RecordedHistory {
 		model: root,
 		log: log.clone(),
 	};
-	let verdict = search_history(root, depth, search);
+	let verdict = search_history(root, depth, search, threads);
 	let log = log.lock().unwrap().clone();
 	(verdict, log)
 }
 
-/// A passing history check of a tree, recorded and compared with `want`.
+/// A passing history check of a tree on `threads`, recorded and compared with `want`.
 struct CompareHistory<'a> {
 	want: &'a Log,
+	threads: Option<NonZeroUsize>,
 }
 
 impl VisitHistory for CompareHistory<'_> {
 	type Output = ();
 
 	fn visit<H: Replayed>(self, root: H, depth: usize) {
-		let (verdict, mut log) = recorded_history(root, depth, Search::Check);
+		let (verdict, mut log) = recorded_history(root, depth, Search::Check, self.threads);
 		let Verdict::Pass(stats) = verdict else {
 			panic!("expected a pass, got {verdict:?}");
 		};
@@ -427,6 +434,20 @@ impl Visit for Compare<'_> {
 		if let Some(diff) = log.diff(self.want) {
 			panic!("klaw's check differs from the enumeration:\n{diff}");
 		}
+	}
+}
+
+/// A history search of a tree that stops, recorded: its verdict, which must replay no history
+/// twice on any number of threads.
+struct StoppingHistory(Search, Option<NonZeroUsize>);
+
+impl VisitHistory for StoppingHistory {
+	type Output = Verdict;
+
+	fn visit<H: Replayed>(self, root: H, depth: usize) -> Verdict {
+		let (verdict, log) = recorded_history(root, depth, self.0, self.1);
+		assert!(log.rechecked.is_empty(), "replayed twice: {:?}", log.rechecked);
+		verdict
 	}
 }
 
@@ -504,7 +525,7 @@ impl VisitHistory for HistoryPhases {
 
 	fn visit<H: Replayed>(self, root: H, depth: usize) -> String {
 		let start = H::counters();
-		let (verdict, log) = recorded_history(root, depth, Search::Check);
+		let (verdict, log) = recorded_history(root, depth, Search::Check, None);
 		let end = H::counters();
 		let (Verdict::Broken(..), Some(broken)) = (&verdict, log.broken) else {
 			panic!("expected a broken rule, got {verdict:?}");
@@ -591,16 +612,24 @@ fn main() {
 			.into_iter()
 			.filter(|case| case.tree == tree && case.search == search)
 		{
-			let Case { variant, exact, .. } = case;
+			let Case {
+				variant,
+				exact,
+				threads,
+				..
+			} = case;
 			if search == Search::Check && tree != Tree::Overlap {
 				match variant {
-					Variant::History => tree.history(CompareHistory { want }),
+					Variant::History => tree.history(CompareHistory { want, threads }),
 					Variant::Original | Variant::Retained => tree.visit(variant, Compare { want, exact }),
 				}
 				println!("{case}: matches the enumeration");
 				continue;
 			}
-			let verdict = run(case).verdict;
+			let verdict = match variant {
+				Variant::History => tree.history(StoppingHistory(search, threads)),
+				Variant::Original | Variant::Retained => run(case).verdict,
+			};
 			let (rule, calls) = match (&verdict, search) {
 				(Verdict::Found(calls), Search::Find(rule)) => (rule, calls),
 				(Verdict::Broken(rule, calls), Search::Check) => (*rule, calls),
@@ -652,7 +681,9 @@ fn main() {
 
 	// What each search did, counted outside any timing: the same in every run.
 	let mut counts = String::from("case\tverdict\tattempts\taccepted\treplays\n");
-	for case in cases() {
+	// Threads may replay past where a search stops, so how much varies run to run; the timed
+	// runs count it.
+	for case in cases().into_iter().filter(|case| case.threads.is_none()) {
 		let outcome = run(case);
 		let verdict = match &outcome.verdict {
 			Verdict::Pass(stats) => format!("pass {} histories", stats.distinct),
@@ -667,19 +698,25 @@ fn main() {
 		)
 		.unwrap();
 	}
-	// The history search replays exactly what a retained check does: each call it offers once,
-	// and the root.
+	// The history search replays exactly what a retained check does, on any number of threads:
+	// each call it offers once, and the root.
 	for tree in [Tree::Spans, Tree::Gaps] {
-		let [retained, history] = [Variant::Retained, Variant::History].map(|variant| {
-			let case = Case {
-				tree,
-				search: Search::Check,
-				variant,
-				exact: false,
-			};
-			run(case).counters
-		});
-		assert_eq!(retained, history, "{}", tree.name());
+		let case = |variant, threads| Case {
+			tree,
+			search: Search::Check,
+			variant,
+			exact: false,
+			threads,
+		};
+		let retained = run(case(Variant::Retained, None)).counters;
+		for threads in [None].into_iter().chain(THREADS.map(NonZeroUsize::new)) {
+			assert_eq!(
+				retained,
+				run(case(Variant::History, threads)).counters,
+				"{}",
+				tree.name()
+			);
+		}
 	}
 	// The replay-only benchmarks replay exactly what a retained check does.
 	for (tree, replayed) in [
@@ -691,6 +728,7 @@ fn main() {
 			search: Search::Check,
 			variant: Variant::Retained,
 			exact: false,
+			threads: None,
 		};
 		assert_eq!(replayed as u64, run(case).counters.replays, "{case}");
 	}
