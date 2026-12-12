@@ -1177,7 +1177,8 @@ fn search<M: Explore, C: Canonical<M>, K: Matching<C::Key>>(
 			stats.generated += 1;
 			stale = true;
 			if deeper.is_some() {
-				continue;
+				// Only whether `state` is quiet is still open, and this step answered it.
+				break;
 			}
 			if rules
 				&& passed.as_ref().is_none_or(|(_, depth, _)| *depth == stats.depth)
@@ -1648,6 +1649,36 @@ mod tests {
 			let violation = violation(checker(Graph::new(FORK, broken)).check());
 			assert_eq!(violation.rule, "quiet", "{violation:?}");
 			assert_eq!(path(&violation.trace), [2]);
+		}
+	}
+
+	#[test]
+	fn steps_a_state_once_past_a_deeper_failure_for_its_quietness() {
+		// Node 1 steps into 3, breaking a rule; 2, later in the level, is not quiet, so its quiet
+		// rule never applies, and one accepted step, into 4, shows it.
+		const FORK: &[(u8, u8)] = &[(0, 1), (0, 2), (1, 3), (2, 4), (2, 5)];
+		for (broken, rule) in [
+			(&[(Rule::Invariant, 3), (Rule::Quiet, 2)], "invariant"),
+			(&[(Rule::Transition, 3), (Rule::Quiet, 2)], "transition"),
+		] {
+			let violation = violation(checker(Graph::new(FORK, broken)).check());
+			assert_eq!((violation.rule, path(&violation.trace)), (rule, vec![1, 3]));
+
+			let init = Graph::new(FORK, broken);
+			let search = search(
+				&init,
+				Bounds::default(),
+				true,
+				|_, _| false,
+				&Identity,
+				&mut Visited::<Graph, Wide>::default(),
+				&mut (),
+			);
+			let Search::Broken(_, stats, _) = search else {
+				panic!("passed instead of breaking a rule");
+			};
+			// 0 into 1 and 2, 1 into 3, and 2 into 4 but not 5.
+			assert_eq!(stats.generated, 4);
 		}
 	}
 

@@ -70,41 +70,41 @@ It writes those agreements as listings, whose line counts and SHA-256 digests
 
 Medians of five [swole](https://github.com/kixel-ai/swole) runs, each timing every benchmark
 in its own process by wall clock, on an Apple M5 Pro under macOS 27.2 with Rust 1.100.1 and
-klaw at `46be4fe`. Every run checked the listings above. See the individual runs in
+klaw at `d2b574b`. Every run checked the listings above. See the individual runs in
 [results.csv](results.csv). Step attempts, accepted steps, and replays are the same in every
 run, and match `counts.txt`.
 
 | Search | Variant | Attempts | Accepted | Replays | ms, 128-bit / exact | Peak heap KiB, 128-bit / exact |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| `spans` check | original | 20,472 | 10,326 | 30,799 | 150.4 / 149.0 | 2,454 / 3,779 |
-| `spans` check | retained | 20,472 | 10,326 | 20,473 | 97.6 / 99.1 | 2,711 / 4,290 |
-| `spans` replays alone | | | | 20,473 | 96.0 | |
-| `gaps` check | original | 2,880 | 1,953 | 4,531 | 48.6 / 49.2 | 450 / 676 |
-| `gaps` check | retained | 2,880 | 1,953 | 2,578 | 26.6 / 27.3 | 481 / 770 |
-| `gaps` replays alone | | | | 2,578 | 26.4 | |
-| `overlap` find `StartOutsideSpans` | original | 1,695 | 950 | 1,841 | 7.9 / 7.7 | 277 / 404 |
-| `overlap` find `StartOutsideSpans` | retained | 1,695 | 950 | 1,696 | 7.2 / 7.3 | 292 / 457 |
-| `overlap` find `FramesBeforeSuccessor` | original | 1,695 | 950 | 1,833 | 7.7 / 7.6 | 277 / 404 |
-| `overlap` find `FramesBeforeSuccessor` | retained | 1,695 | 950 | 1,696 | 7.3 / 7.3 | 292 / 457 |
-| `overlap` check, failing | original | 3,387 | 1,897 | 3,663 | 15.6 / 15.6 | 126 / 145 |
-| `overlap` check, failing | retained | 3,387 | 1,897 | 3,388 | 14.6 / 14.4 | 128 / 156 |
+| `spans` check | original | 20,472 | 10,326 | 30,799 | 144.4 / 140.7 | 2,454 / 3,779 |
+| `spans` check | retained | 20,472 | 10,326 | 20,473 | 95.0 / 95.4 | 2,711 / 4,290 |
+| `spans` replays alone | | | | 20,473 | 92.8 | |
+| `gaps` check | original | 2,880 | 1,953 | 4,531 | 47.4 / 48.1 | 450 / 676 |
+| `gaps` check | retained | 2,880 | 1,953 | 2,578 | 26.5 / 26.2 | 481 / 770 |
+| `gaps` replays alone | | | | 2,578 | 25.9 | |
+| `overlap` find `StartOutsideSpans` | original | 1,695 | 950 | 1,841 | 7.7 / 7.6 | 277 / 404 |
+| `overlap` find `StartOutsideSpans` | retained | 1,695 | 950 | 1,696 | 7.2 / 7.1 | 292 / 457 |
+| `overlap` find `FramesBeforeSuccessor` | original | 1,695 | 950 | 1,833 | 7.7 / 7.5 | 277 / 404 |
+| `overlap` find `FramesBeforeSuccessor` | retained | 1,695 | 950 | 1,696 | 7.3 / 7.2 | 292 / 457 |
+| `overlap` check, failing | original | 929 | 439 | 1,205 | 4.9 / 4.8 | 124 / 143 |
+| `overlap` check, failing | retained | 929 | 439 | 930 | 3.8 / 3.8 | 127 / 155 |
 
 "Replays alone" replays each history the retained check replays, in the same order, once and
 without klaw. Peak heap is the most bytes allocated at once during a search; the whole process
-peaked at 5.2 to 10.1 MiB resident, most of it the process itself.
+peaked at 5.2 to 10.3 MiB resident, most of it the process itself.
 
 ## Where the work went
 
 **Replaying through MoQ's producers is the whole cost.** The span check's 20,473 replays alone
-take 96.0 ms of its 97.6 ms, and the gap check's 2,578 take 26.4 of 26.6 ms. klaw's own work,
+take 92.8 ms of its 95.0 ms, and the gap check's 2,578 take 25.9 of 26.5 ms. klaw's own work,
 hashing, matching, queueing and storing about 10,000 histories, is within the spread of runs.
-Each replay costs about 4.7 µs for spans and 10.3 µs for gaps, which also subscribes and drains
+Each replay costs about 4.5 µs for spans and 10.0 µs for gaps, which also subscribes and drains
 two readers, and allocates about 120 and 265 times.
 
 **Dropping the second replay saves a third to almost half.** The original variant replays once
 per attempt in `step` and once per new history in `invariant`. Keeping `step`'s verdict leaves
-one replay per attempt, plus the root's: 33% fewer replays and 35% less time on spans, 43%
-fewer and 45% less on gaps, where 303 of the 2,880 attempts are refused before any replay. Half
+one replay per attempt, plus the root's: 33% fewer replays and 34% less time on spans, 43%
+fewer and 44% less on gaps, where 303 of the 2,880 attempts are refused before any replay. Half
 of the span check's attempts are refusals, 10,146 of them, each a full replay: a history checker
 still pays for those.
 
@@ -117,9 +117,9 @@ found the same 10,327 histories from 10,326 steps at an older MoQ revision.
 
 **A witness search checks few rules.** `find` evaluates its goal only on the histories it takes
 from the queue up to the witness, 146 and 138 of them, so retaining the verdict saves 8% of its
-replays and 5 to 9% of its time.
+replays and 4 to 7% of its time.
 
-**A failing check searches twice, mostly for nothing.** `check` finds `FramesBeforeSuccessor`
+**A failing check searches twice.** `check` finds `FramesBeforeSuccessor`
 on the 44th three-call history it admits, then searches again from the root keeping each
 history's way in, and replays the three calls of the trace. The retained variant's one other
 replay builds its root, before either search:
@@ -127,20 +127,32 @@ replay builds its root, before either search:
 | Variant | Phase | Attempts | Accepted | Replays |
 | --- | --- | ---: | ---: | ---: |
 | original | first search, to the broken rule | 206 | 137 | 344 |
-| original | first search, after it | 1,486 | 810 | 1,486 |
-| original | second search | 1,692 | 947 | 1,830 |
+| original | first search, after it | 257 | 81 | 257 |
+| original | second search | 463 | 218 | 601 |
 | original | trace | 3 | 3 | 3 |
 | retained | first search, to the broken rule | 206 | 137 | 206 |
-| retained | first search, after it | 1,486 | 810 | 1,486 |
-| retained | second search | 1,692 | 947 | 1,692 |
+| retained | first search, after it | 257 | 81 | 257 |
+| retained | second search | 463 | 218 | 463 |
 | retained | trace | 3 | 3 | 3 |
 
-Each search checks the rules of only 138 histories but offers all 1,548 calls of the 84
-two-call histories. After the broken rule, it expands the rest of that level only to learn
-whether any of its histories is quiet, which would be a shorter trace, and one accepted call
-answers that for each. Those 1,486 calls a search, each a replay, are 88% of the failing
-check's attempts. [Stopping at the first accepted call](/quest/m1/check-quiet-early.md) would
-cut most of them.
+Each search checks the rules of only 138 histories. After the broken rule, it expands the rest
+of that two-call level only to learn whether any of its histories is quiet, which would be a
+shorter trace, so it stops offering a history's calls at the first one accepted: 257 calls a
+search, where offering all of them took 1,486, then 88% of the failing check's 3,387 attempts.
+The verdict, trace, and history, refusal and witness listings are unchanged.
+
+| Variant | Attempts | Replays | ms, 128-bit / exact | Peak heap KiB, 128-bit / exact |
+| --- | ---: | ---: | ---: | ---: |
+| original, offering every call | 3,387 | 3,663 | 15.6 / 15.6 | 126 / 145 |
+| original, stopping at the first | 929 | 1,205 | 4.9 / 4.8 | 124 / 143 |
+| retained, offering every call | 3,387 | 3,388 | 14.6 / 14.4 | 128 / 156 |
+| retained, stopping at the first | 929 | 930 | 3.8 / 3.8 | 127 / 155 |
+
+The "offering every call" rows are the medians of five runs at `46be4fe` on the same host, in
+results.csv's history. Attempts fall 73%, replays 67% and 73%, and time 69% and 74%: the time follows the
+replays, at about 4 µs each. Peak heap barely moves, since neither way admits a history past
+the broken rule's level, so the dropped calls only ever allocated a replay's short-lived
+producers.
 
 ## Reproduce
 
