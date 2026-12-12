@@ -1,0 +1,8 @@
+{
+	"name": "kla-kixel-me",
+	"compatibility_date": "2026-12-11",
+	"assets": { "directory": "./.tmp/kla-site" },
+	"routes": [{ "pattern": "kla.kixel.me", "custom_domain": true }],
+	"workers_dev": false,
+	"preview_urls": false
+}

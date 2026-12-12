@@ -45,7 +45,7 @@ cargo deny --locked --offline check licenses bans sources
 
 [tests.clippy]
 tier = "gate"
-paths = ["src/", "tests/", "Cargo.toml", "Cargo.lock", "clippy.toml", ".cargo/"]
+paths = ["src/", "tests/", "examples/", "site/index.html", "Cargo.toml", "Cargo.lock", "clippy.toml", ".cargo/"]
 caches = ["mbx"]
 run = """
 cargo clippy --locked --all-targets -- -D warnings
@@ -55,10 +55,10 @@ cargo sort --workspace --check --no-format
 
 [tests.test]
 tier = "gate"
-paths = ["src/", "tests/", "Cargo.toml", "Cargo.lock", ".cargo/", ".config/nextest.toml"]
+paths = ["src/", "tests/", "examples/", "site/index.html", "Cargo.toml", "Cargo.lock", ".cargo/", ".config/nextest.toml"]
 caches = ["mbx"]
 run = """
-cargo nextest run --locked
+cargo nextest run --locked --all-targets
 cargo test --locked --doc
 """
 

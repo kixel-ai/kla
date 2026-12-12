@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>kla · Model checking for Rust</title>
+	<meta name="description" content="Find the shortest sequence of events that breaks your Rust state machine. Replay a duplicate ACK bug, fix it in one line, and try kla in cargo test.">
+	<meta name="theme-color" content="#090c19">
+	<link rel="canonical" href="https://kla.kixel.me/">
+	<link rel="icon" href="crab.png">
+	<meta property="og:title" content="kla · Model checking for Rust">
+	<meta property="og:description" content="Find the bug. Replay the trace. Explore Rust state machines in cargo test.">
+	<meta property="og:url" content="https://kla.kixel.me/">
+	<meta property="og:image" content="https://kla.kixel.me/og.png">
+	<meta property="og:image:alt" content="The kla crab under a pixel night sky. Find the bug. Replay the trace.">
+	<meta name="twitter:card" content="summary_large_image">
+	<link rel="preload" href="fonts/SpaceGrotesk.woff2" as="font" type="font/woff2" crossorigin>
+	<link rel="stylesheet" href="style.css">
+	<script src="site.js" defer></script>
+</head>
+<body>
+	<svg xmlns="http://www.w3.org/2000/svg" class="symbols" aria-hidden="true">
+		<symbol id="arrow" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
+		<symbol id="external" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
+		<symbol id="branch" viewBox="0 0 24 24"><circle cx="5" cy="5" r="3"/><circle cx="5" cy="19" r="3"/><circle cx="19" cy="5" r="3"/><path d="M5 8v8m0 0c0-7 14-1 14-8"/></symbol>
+	</svg>
+	<main>
+		<div class="hero">
+			<div class="scene" aria-hidden="true"><img src="crab.png" width="161" height="141" alt=""></div>
+			<header class="wrap">
+				<a class="brand" href="/" aria-label="kla home"><img src="kla.svg" width="600" height="220" alt="kla"></a>
+				<nav aria-label="Main">
+					<a href="#example">Example</a>
+					<a href="#benchmarks">Benchmarks</a>
+					<a href="https://docs.rs/kla/">Docs <svg aria-hidden="true"><use href="#external"/></svg></a>
+					<a class="github" href="https://github.com/kixel-ai/kla">
+						<svg viewBox="0 0 24 24" fill="currentColor" stroke="none" aria-hidden="true"><path d="M12 .8C5.7.8.6 5.9.6 12.2c0 5 3.3 9.3 7.8 10.8.6.1.8-.2.8-.5v-2.1c-3.2.7-3.9-1.4-3.9-1.4-.5-1.3-1.3-1.7-1.3-1.7-1-.7.1-.7.1-.7 1.1.1 1.7 1.2 1.7 1.2 1 1.7 2.7 1.2 3.4.9.1-.7.4-1.2.7-1.5-2.5-.3-5.2-1.3-5.2-5.6 0-1.2.5-2.3 1.2-3.1-.1-.3-.5-1.5.1-3 0 0 1-.3 3.2 1.2a11.4 11.4 0 0 1 5.7 0C17.1 5.2 18 5.5 18 5.5c.7 1.5.3 2.7.2 3 .7.8 1.2 1.9 1.2 3.1 0 4.4-2.7 5.3-5.2 5.6.4.4.7 1.1.7 2.1v3.2c0 .3.2.6.8.5 4.5-1.5 7.7-5.8 7.7-10.8C23.4 5.9 18.3.8 12 .8Z"/></svg>
+						GitHub
+					</a>
+				</nav>
+			</header>
+			<div class="wrap intro">
+				<p class="label"><svg aria-hidden="true"><use href="#branch"/></svg>Model checking for Rust</p>
+				<h1>Find the bug.<br><span>Replay the trace.</span></h1>
+				<p class="lede">kla explores your Rust state machine and finds the shortest path to a broken rule. Runs right in <code>cargo test</code>.</p>
+				<div class="actions">
+					<a class="primary" href="#example">Try the example <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+					<div class="command"><code>cargo add --dev kla</code><button id="copy" type="button" aria-label="Copy install command" title="Copy install command" hidden>
+						<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2"/></svg></button>
+						<span role="status"></span>
+					</div>
+				</div>
+			</div>
+		</div>
+		<section class="wrap split" id="example">
+			<div>
+				<p class="label"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 6-6 6 6 6m10 0 6-6-6-6m-3-3-4 18"/></svg>Interactive example</p>
+				<h2>One packet, <br>two ACKs.</h2>
+				<p>A sender has room for one packet. An acknowledgement frees the slot. What if the network delivers it twice?</p>
+				<a class="text-link" href="window.rs" download>Download the Rust example <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+			</div>
+			<div class="panel">
+				<div class="bar">
+					<span><svg aria-hidden="true"><use href="#branch"/></svg>OneSlot</span>
+					<span class="verdict">Failed in 3 steps</span>
+				</div>
+				<div class="player" hidden>
+					<div class="steps" role="group" aria-label="Select a trace step">
+						<button data-state="Start 1 false">Start</button>
+						<button data-state="Send 0 true">Send</button>
+						<button data-state="Ack 1 true">ACK</button>
+						<button data-state="Ack 2 true">ACK</button>
+					</div>
+					<div class="display" aria-live="polite" aria-atomic="true">
+						<div class="values"><code>free = <b></b></code><code>pending = <b></b></code></div>
+						<p></p>
+					</div>
+					<div class="controls">
+						<button class="next">Replay <svg aria-hidden="true"><use href="#arrow"/></svg></button>
+						<button class="fix">Apply fix</button>
+					</div>
+				</div>
+				<noscript><p>Send → ACK → ACK. The first ACK leaves the packet marked pending. The second frees the same slot again. Set <code>self.pending = false;</code> on the first ACK to fix it.</p></noscript>
+			</div>
+		</section>
+		<section id="benchmarks" class="wrap split">
+			<div>
+				<p class="label"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V14M12 20V9M20 20V4"/></svg>Benchmarks</p>
+				<h2>10,969,374 states. <br>2.08 seconds.</h2>
+				<p>Eight threads checked the four-group send-credit model with 128-bit fingerprints. Comparing full states took 3.09 seconds.</p>
+				<a class="text-link" href="https://github.com/kixel-ai/kla/tree/main/bench/state-matching#parallel-safety-search">See the measurements <svg aria-hidden="true"><use href="#external"/></svg></a>
+			</div>
+			<figure>
+				<figcaption>Safety check <span>Elapsed time · lower is better</span></figcaption>
+				<div class="legend"><span>128-bit fingerprints</span><span>Exact matching</span></div>
+				<div class="bars"><span>1 thread</span><div><div style="--ratio:.596">11.58 s</div><div style="--ratio:1">19.44 s</div></div></div>
+				<div class="bars"><span>8 threads</span><div><div style="--ratio:.107">2.08 s</div><div style="--ratio:.159">3.09 s</div></div></div>
+				<p>Median of three runs on Windows 11, Intel Core Ultra 7 260K. Fingerprints can collide. Use <code>.exact()</code> to compare full states.</p>
+			</figure>
+		</section>
+		<section class="wrap learn" id="docs">
+			<h2>Check your own model.</h2>
+			<p>Implement <a href="https://docs.rs/kla/latest/kla/trait.Machine.html">Machine</a> for one step and <a href="https://docs.rs/kla/latest/kla/trait.Explore.html">Explore</a> to list possible events.</p>
+			<div class="methods">
+				<a href="https://docs.rs/kla/latest/kla/struct.Checker.html#method.check"><code>check()</code><svg aria-hidden="true"><use href="#external"/></svg><span>Catch broken invariants, bad transitions and deadlocks.</span></a>
+				<a href="https://docs.rs/kla/latest/kla/struct.Checker.html#method.find"><code>find(goal)</code><svg aria-hidden="true"><use href="#external"/></svg><span>Show a shortest path to a state you want to reach.</span></a>
+				<a href="https://docs.rs/kla/latest/kla/struct.Checker.html#method.live"><code>live(properties)</code><svg aria-hidden="true"><use href="#external"/></svg><span>Check progress under weak or strong fairness.</span></a>
+			</div>
+			<a class="text-link" href="https://github.com/moq-dev/moq/blob/b73c6234dff349a078f9e9335f558624023250a1/rs/moq-net/src/lite/accounting_model.rs#L244-L335">See how MoQ tests real sessions <svg aria-hidden="true"><use href="#external"/></svg></a>
+		</section>
+	</main>
+	<footer class="wrap">
+		<a class="brand" href="/" aria-label="Back to top"><img src="kla.svg" width="600" height="220" alt="kla"></a>
+		<a href="https://crates.io/crates/kla">crates.io</a>
+		<a href="https://docs.rs/kla/">Docs</a>
+		<a href="https://github.com/kixel-ai/kla">GitHub</a>
+	</footer>
+</body>
+</html>

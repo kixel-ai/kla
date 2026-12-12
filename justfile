@@ -21,6 +21,18 @@ test *args:
 bench *args:
     python3 bench/state-matching/run.py {{ args }}
 
+# Assemble kla.kixel.me with the shared logo and a standalone copy of the Rust example.
+site:
+    rm -rf .tmp/kla-site
+    mkdir -p .tmp/kla-site
+    cp -R site/. .tmp/kla-site/
+    cp assets/kla.svg .tmp/kla-site/
+    sed '/^#\[cfg(test)\]$/,/^mod test;$/d' examples/window/main.rs > .tmp/kla-site/window.rs
+
+# Publish the static site to its Cloudflare custom domain.
+deploy-site: site
+    nix shell nixpkgs#wrangler -c wrangler deploy
+
 # Apply formatters without changing program behavior.
 fix:
     quest fmt
