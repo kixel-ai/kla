@@ -309,10 +309,20 @@ impl<M: Fair, K: Matching<M>> Record<M, M, K> for Graph<'_, M, K> {
 /// What a cycle must pass through to break a property, beyond staying in its region.
 enum Need {
 	Nothing,
-	/// A state whose mark has none of these bits.
-	State(u8),
+	/// A state whose mark this holds of.
+	State(fn(u8) -> bool),
 	/// An edge the property's step predicate fails on.
 	Edge,
+}
+
+/// How a lasso's stem reaches its cycle's component. On equal length, through a trigger,
+/// whose cycle needs nothing more.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Stem {
+	/// The search's shortest path to a trigger, then the region.
+	Triggered,
+	/// The search's shortest path, for a cycle that passes a trigger itself.
+	Direct,
 }
 
 /// A requirement a cycle meets by passing through it.
@@ -375,7 +385,7 @@ impl<'p, M: Fair, K: Matching<M>> Graph<'p, M, K> {
 		// The states a counterexample stays in once started, and what its cycle needs.
 		let (region, need): (Box<dyn Fn(u32) -> bool>, Need) = match kind {
 			Kind::Eventually(_) => (Box::new(|s| marks[s as usize] & 1 == 0), Need::Nothing),
-			Kind::Settles(_) => (Box::new(|_| true), Need::State(1)),
+			Kind::Settles(_) => (Box::new(|_| true), Need::State(|mark| mark & 1 == 0)),
 			Kind::LeadsTo(..) => (Box::new(|s| marks[s as usize] & 2 == 0), Need::Nothing),
 			Kind::StepsSettle(_) => (Box::new(|_| true), Need::Edge),
 		};
@@ -427,8 +437,9 @@ impl<'p, M: Fair, K: Matching<M>> Graph<'p, M, K> {
 		let mut groups = Group::FIRST;
 		let mut tarjan = Tarjan::new(n);
 		let mut tally = Tally::new(self.strong.len());
-		// The fair component breaking the property with the nearest entry, and that entry.
-		let mut best: Option<(Group, u32)> = None;
+		// The fair component breaking the property with the shortest stem: its length, how it
+		// gets there, and the entry.
+		let mut best: Option<(Group, (u32, Stem, u32))> = None;
 		while let Some(set) = work.pop() {
 			let Some(&first) = set.first() else {
 				continue;
@@ -474,7 +485,7 @@ impl<'p, M: Fair, K: Matching<M>> Graph<'p, M, K> {
 				}
 				let breaks = match need {
 					Need::Nothing => true,
-					Need::State(bits) => scc.iter().any(|&s| marks[s as usize] & bits == 0),
+					Need::State(holds) => scc.iter().any(|&s| holds(marks[s as usize])),
 					Need::Edge => scc.iter().any(|&s| {
 						self.out(s)
 							.any(|e| group[self.edges[e].to as usize] == Some(g) && !self.steps[i][e])
@@ -484,21 +495,36 @@ impl<'p, M: Fair, K: Matching<M>> Graph<'p, M, K> {
 					continue;
 				}
 				let entry = *scc.iter().min_by_key(|&&s| (dist[s as usize], s)).expect("nonempty");
-				if best.is_none_or(|(_, b)| (dist[entry as usize], entry) < (dist[b as usize], b)) {
-					best = Some((g, entry));
+				let mut stem = (dist[entry as usize].expect("grouped"), Stem::Triggered, entry);
+				// A cycle may pass the trigger itself, which every later state leaves
+				// unanswered, so a component holding one is reached by any shortest path.
+				// Each such component is here: its trigger is a start, from which the
+				// region reaches all of it.
+				if matches!(kind, Kind::LeadsTo(..)) && scc.iter().any(|&s| marks[s as usize] & 1 == 1) {
+					let entry = *scc.iter().min_by_key(|&&s| (depth[s as usize], s)).expect("nonempty");
+					stem = stem.min((depth[entry as usize], Stem::Direct, entry));
+				}
+				if best.is_none_or(|(_, b)| stem < b) {
+					best = Some((g, stem));
 				}
 			}
 		}
 
-		let (g, entry) = best?;
+		let (g, (_, how, entry)) = best?;
 		let mut stem = Vec::new();
 		let mut start = entry;
-		while let Some(from) = via[start as usize] {
-			let e = self.out(from).find(|&e| self.edges[e].to == start).expect("a step in");
-			stem.push((from, e));
-			start = from;
-		}
-		stem.reverse();
+		let need = match how {
+			Stem::Triggered => {
+				while let Some(from) = via[start as usize] {
+					let e = self.out(from).find(|&e| self.edges[e].to == start).expect("a step in");
+					stem.push((from, e));
+					start = from;
+				}
+				stem.reverse();
+				need
+			}
+			Stem::Direct => Need::State(|mark| mark & 1 == 1),
+		};
 		let cycle = self.cycle(i, g, entry, &need, &group);
 		Some(Lasso { start, stem, cycle })
 	}
@@ -537,7 +563,7 @@ impl<'p, M: Fair, K: Matching<M>> Graph<'p, M, K> {
 
 		let at_state = |s: u32, v: Visit| match v {
 			Visit::Disables(c) => !self.enables(s, c),
-			Visit::Needed => matches!(need, Need::State(bits) if self.marks[i][s as usize] & bits == 0),
+			Visit::Needed => matches!(need, Need::State(holds) if holds(self.marks[i][s as usize])),
 			Visit::Takes(_) => false,
 		};
 		let at_edge = |e: usize, v: Visit| match v {
