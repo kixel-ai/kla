@@ -21,6 +21,8 @@ MOQ = "b73c6234dff349a078f9e9335f558624023250a1"
 # Past swole 0.1.3, which predates Cargo 1.100's build directory layout. Its runner and harness
 # must come from one revision.
 SWOLE = "123c9e7f25515c13e8a911a6f2648db0c7ef8a64"
+# The allocator `--mimalloc` builds the benchmarks with.
+MIMALLOC = "0.1.52"
 # The model each harness module wraps, the constructor its test builds it with, how its rules' body
 # reads the observation by reference rather than by value, and the types the observation holds,
 # which a history model names publicly.
@@ -164,7 +166,10 @@ def prepare(work):
 		'[package]\nname = "klaw-history-baseline"\nversion = "0.0.0"\n'
 		'edition = "2024"\npublish = false\n\n[dependencies]\n'
 		f'klaw = {{ path = {root} }}\n'
-		'moq-net = { path = "../moq-net", features = ["async"] }\n\n'
+		'moq-net = { path = "../moq-net", features = ["async"] }\n'
+		f'mimalloc = {{ version = "={MIMALLOC}", optional = true }}\n\n'
+		'[features]\n# Replace the system allocator, to show how much of a threaded replay waits on it.\n'
+		'mimalloc = ["dep:mimalloc"]\n\n'
 		f'[dev-dependencies]\nswole = {{ git = "https://github.com/kixel-ai/swole", rev = "{SWOLE}" }}\n\n'
 		'[[bench]]\nname = "replay"\nharness = false\n\n[lints]\n',
 		encoding="utf-8",
@@ -216,6 +221,7 @@ def main():
 	parser.add_argument("--runs", type=int, default=5, help="swole runs, each timing every benchmark (0 skips timing)")
 	parser.add_argument("--write-expected", action="store_true", help="record the listings as expected.csv")
 	parser.add_argument("--benchmarks", type=re.compile, help="time only the benchmarks whose names this regex finds")
+	parser.add_argument("--mimalloc", action="store_true", help="time with mimalloc as the global allocator")
 	args = parser.parse_args()
 	if args.runs < 0:
 		parser.error("--runs must not be negative")
@@ -240,9 +246,13 @@ def main():
 	if args.runs == 0:
 		return
 	swole = ("nix", "run", f"github:kixel-ai/swole/{SWOLE}", "--")
+	features = ("--features", "mimalloc") if args.mimalloc else ()
 	chosen = ()
 	if args.benchmarks:
-		listed = command(*swole, "list", "--", "-p", "klaw-history-baseline", cwd=runner, env=env, stdout=subprocess.PIPE, text=True)
+		listed = command(
+			*swole, "list", "--", "-p", "klaw-history-baseline", *features,
+			cwd=runner, env=env, stdout=subprocess.PIPE, text=True,
+		)
 		names = [name for name in listed.stdout.splitlines() if args.benchmarks.search(name)]
 		if not names:
 			raise SystemExit(f"no benchmark matches {args.benchmarks.pattern!r}")
@@ -254,7 +264,7 @@ def main():
 		report = work / f"swole-{run}.json"
 		command(
 			*swole, "bench", "--report", report, *chosen,
-			"--", "-p", "klaw-history-baseline", cwd=runner, env=env, stdout=sys.stderr,
+			"--", "-p", "klaw-history-baseline", *features, cwd=runner, env=env, stdout=sys.stderr,
 		)
 		summarize(report, run, writer)
 		sys.stdout.flush()

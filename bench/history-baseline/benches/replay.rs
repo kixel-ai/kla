@@ -5,6 +5,10 @@ use klaw_history_baseline::{Case, Outcome, THREADS, cases, gaps_replayed, replay
 use moq_net::{gaps_model as gaps, spans_model as spans};
 use swole::{Counter, bench};
 
+#[cfg(feature = "mimalloc")]
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 static ATTEMPTS: Counter = Counter::new("attempts");
 static ACCEPTED: Counter = Counter::new("accepted");
 static REPLAYS: Counter = Counter::new("replays");
