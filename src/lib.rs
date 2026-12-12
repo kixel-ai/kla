@@ -393,12 +393,15 @@ pub enum Bound {
 /// A search that reached past a bound, without a verdict: it admitted no state past it, but
 /// checked every state it admitted.
 ///
-/// Invariants, [`quiet`](Explore::quiet), and goals ran on every admitted state.
-/// [`transition`](Explore::transition) ran on every step out of the level whose step first
-/// reached past the bound, including steps into states left out, but on no step out of a
-/// deeper level, even between two admitted states: a state left out could break a rule with
-/// a shorter trace, so a violation there would not be a shortest one. A violation the
-/// unbounded search reports may therefore not appear here.
+/// - [`find`](Checker::find) ran its goal on every admitted state, and no rules.
+/// - [`check`](Checker::check) and [`live`](Checker::live) checked no property. They ran the
+///   invariant on every admitted state, [`quiet`](Explore::quiet) on every admitted state with
+///   no enabled event, and [`transition`](Explore::transition) on every step out of the level
+///   whose step first reached past the bound, including steps into states left out. They ran
+///   `transition` on no step out of a deeper level, even between two admitted states: a state
+///   left out could break a rule with a shorter trace, so they cannot tell whether such a
+///   violation is a shortest one. A violation the unbounded search reports may therefore not
+///   appear here.
 #[non_exhaustive]
 pub struct Exceeded<M: Machine> {
 	/// The bound passed.
@@ -490,8 +493,8 @@ impl<M: Machine, S, C> Checker<M, S, C> {
 	/// Admit at most `n` distinct states, ending with [`Error::Exceeded`] once a step reaches
 	/// past them and every admitted state is checked, as [`Exceeded`] details. With `n` zero,
 	/// nothing is admitted or checked, and every [`Stats`] count is zero. Like any check that
-	/// stops,
-	/// [`check`](Checker::check) then searches the admitted states again to build its trace.
+	/// stops, [`check`](Checker::check) then searches the admitted states again to build its
+	/// trace.
 	pub fn max_states(mut self, n: usize) -> Self {
 		self.bounds.states = Some(n);
 		self
@@ -499,9 +502,8 @@ impl<M: Machine, S, C> Checker<M, S, C> {
 
 	/// Admit no state more than `d` steps from the initial one, ending with [`Error::Exceeded`]
 	/// once a step reaches past them and every admitted state is checked, as [`Exceeded`]
-	/// details. Like any check that
-	/// stops, [`check`](Checker::check) then searches the admitted states again to build its
-	/// trace.
+	/// details. Like any check that stops, [`check`](Checker::check) then searches the admitted
+	/// states again to build its trace.
 	pub fn max_depth(mut self, d: usize) -> Self {
 		self.bounds.depth = Some(d);
 		self
@@ -1738,8 +1740,8 @@ mod tests {
 		};
 		assert_eq!(exceeded.bound, Bound::States(2));
 		// Even a step between two admitted states goes unchecked out of a deeper level: 2 is
-		// left out at depth 1, so the step from 1 back to 0 is not a shortest violation, though
-		// the unbounded search reports it.
+		// left out at depth 1 and could break a rule sooner, so the search cannot tell the step
+		// from 1 back to 0 is a shortest violation, though the unbounded search reports it.
 		const BACK: &[(u8, u8)] = &[(0, 1), (0, 2), (1, 0)];
 		let back = || checker(Graph::new(BACK, &[(Rule::Transition, 0)]));
 		assert_eq!(path(&violation(back().check()).trace), [1, 0]);
