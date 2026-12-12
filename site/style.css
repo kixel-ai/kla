@@ -125,7 +125,7 @@ section { border-bottom: 1px solid var(--line); padding-block: 5.25rem }
 #how { padding-top: 3.25rem }
 h2 { font-size: clamp(2.3rem, 3.85vw, 3.45rem); line-height: 1.08; margin: .4em 0 }
 .text-link { gap: .55em; width: fit-content; color: var(--orange); margin-top: 1.3em; font-weight: 700 }
-ol { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4rem; list-style: none; margin: 3.5rem 0 3rem; padding: 0 }
+ol { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4rem; list-style: none; margin: 3.5rem 0 0; padding: 0 }
 li svg { width: 5rem; height: 3rem; color: var(--mint) }
 li circle { fill: var(--bg) }
 li .end { stroke: var(--orange); stroke-width: 3 }
@@ -166,7 +166,7 @@ footer img { max-width: 5.5rem }
 	#benchmarks { display: block }
 	table { margin-top: 1.5rem }
 	section, #how { padding-block: 4rem }
-	ol { grid-template-columns: auto; gap: 2rem; margin: 2.5rem 0 }
+	ol { grid-template-columns: auto; gap: 2rem; margin-top: 2.5rem }
 	li { display: grid; grid-template-columns: 4.6rem 1fr; gap: .5rem 1.35rem }
 	li p { grid-column: 2 }
 	h3 { margin: 0; align-self: center }
