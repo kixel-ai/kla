@@ -1,7 +1,7 @@
 //! Each search timed by swole, one case a process, with the work its model did recorded beside,
 //! and the replays a passing check makes timed alone.
 
-use klaw_history_baseline::{Case, Outcome, THREADS, cases, gaps_replayed, replay_on, run, spans_replayed};
+use klaw_history_baseline::{Case, Outcome, cases, gaps_replayed, run, spans_replayed};
 use moq_net::{gaps_model as gaps, spans_model as spans};
 use swole::{Counter, bench};
 
@@ -34,38 +34,6 @@ fn replay_spans(histories: &Vec<Vec<spans::Op>>) -> usize {
 fn replay_gaps(histories: &Vec<Vec<gaps::Op>>) -> usize {
 	REPLAYS.add(histories.len() as u64);
 	histories.iter().filter(|ops| gaps::accepts(ops)).count()
-}
-
-/// The span replays on each count of threads, without klaw.
-#[bench(args = THREADS, setup = spans_on)]
-fn replay_spans_threads(input: &(Vec<Vec<spans::Op>>, usize)) -> usize {
-	REPLAYS.add(input.0.len() as u64);
-	replay_on(&input.0, input.1, spans::accepts)
-}
-
-/// The gap replays on each count of threads, without klaw.
-#[bench(args = THREADS, setup = gaps_on)]
-fn replay_gaps_threads(input: &(Vec<Vec<gaps::Op>>, usize)) -> usize {
-	REPLAYS.add(input.0.len() as u64);
-	replay_on(&input.0, input.1, gaps::accepts)
-}
-
-fn spans_on(threads: usize) -> (Vec<Vec<spans::Op>>, usize) {
-	(spans_replayed(), threads)
-}
-
-fn gaps_on(threads: usize) -> (Vec<Vec<gaps::Op>>, usize) {
-	(gaps_replayed(), threads)
-}
-
-/// Spawning and joining threads that do nothing, as a threaded history search does once a level.
-#[bench(args = THREADS)]
-fn spawn(threads: usize) {
-	std::thread::scope(|scope| {
-		for _ in 0..threads {
-			scope.spawn(|| ());
-		}
-	});
 }
 
 fn main() {

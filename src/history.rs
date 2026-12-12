@@ -2,13 +2,8 @@
 //! once from scratch, in a breadth-first tree with no state matching.
 
 use std::fmt;
-use std::num::NonZeroUsize;
-use std::ops::Range;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::thread;
 
-use crate::parallel::{self, Halt};
-use crate::{Disabled, Full, Safety, Stats};
+use crate::{Disabled, Stats};
 
 /// A model whose state is the events it accepted, checked by replaying each candidate history
 /// from scratch, such as production code that cannot be cloned, compared, or hashed.
@@ -107,138 +102,17 @@ pub trait History {
 /// # }
 /// ```
 pub fn history<H: History>(model: H, depth: usize) -> Histories<H> {
-	Histories {
-		model,
-		depth,
-		searches: Full,
-	}
+	Histories { model, depth }
 }
 
-/// A bounded history search, configured by [`history`], where `S` says on how many threads:
-/// one ([`Full`]) unless [`threads`](Histories::threads) sets several ([`Safety`]).
+/// A bounded history search, configured by [`history`].
 #[must_use = "a history search runs only when checked"]
-pub struct Histories<H, S = Full> {
+pub struct Histories<H> {
 	model: H,
 	depth: usize,
-	searches: S,
 }
 
-/// The parents in a level worth another thread: each costs a replay of every event it offers,
-/// so a few outweigh spawning a thread. On the MoQ benchmark's host, spawning and joining eight
-/// threads took about as long as four of its parents' replays.
-const SPREAD: usize = 4;
-
-impl<H: History, S> Histories<H, S>
-where
-	H: Sync,
-	H::Event: Send + Sync,
-{
-	/// Search on as many threads as the host runs at once
-	/// ([`available_parallelism`](std::thread::available_parallelism), or one where that is
-	/// unknown), as [`threads`](Histories::threads) does.
-	pub fn parallel(self) -> Histories<H, Safety> {
-		self.threads(thread::available_parallelism().unwrap_or(NonZeroUsize::MIN))
-	}
-
-	/// Search on `n` threads, for the same verdict and history as on one.
-	///
-	/// Each level's histories are extended on up to `n` threads at once, one for every few
-	/// histories, so a level of only a few stays on the caller's thread, then the next level's.
-	/// Each thread replays on its own and checks what it observed there, so the
-	/// [`Observation`](History::Observation) need not be `Send`, but the model must be `Sync`, its
-	/// events `Send + Sync`, and a [`find`](Histories::find) goal `Sync`. Replays run on threads
-	/// the search starts, so they must not rely on the caller's thread-local state, such as an
-	/// entered async runtime. The threads get Rust's default stack size, which `RUST_MIN_STACK`
-	/// raises for a replay that recurses deeply.
-	///
-	/// Threads pay where replays dominate a long search. On MoQ's models, a passing check of
-	/// 100 ms took half as long on eight threads, for nearly four times the CPU, while two threads
-	/// and searches of a few milliseconds were slower than one thread: see
-	/// [the measurements](https://github.com/kixel-ai/klaw/blob/main/bench/history-baseline/README.md#on-several-threads). The level's verdicts
-	/// are combined in the order one thread would reach them, so a passing search reports the
-	/// same [`Stats`], and one that stops the same rule and history, as on one thread. A search
-	/// that stops may replay histories one thread would not have, past its verdict, but none
-	/// twice. A panic on any thread reaches the caller, and may come from such a history.
-	///
-	/// ```
-	/// # use klaw::{Disabled, History};
-	/// # struct Stack;
-	/// # impl History for Stack {
-	/// #     type Event = bool;
-	/// #     type Observation = usize;
-	/// #     fn events(&self, _: &[bool], out: &mut Vec<bool>) {
-	/// #         out.extend([true, false]);
-	/// #     }
-	/// #     fn replay(&self, history: &[bool]) -> Result<usize, Disabled> {
-	/// #         let mut len = 0usize;
-	/// #         for &push in history {
-	/// #             len = if push { len + 1 } else { len.checked_sub(1).ok_or(Disabled)? };
-	/// #         }
-	/// #         Ok(len)
-	/// #     }
-	/// #     fn invariant(&self, len: &usize) -> Result<(), &'static str> {
-	/// #         if *len > 2 { Err("WithinCap") } else { Ok(()) }
-	/// #     }
-	/// # }
-	/// let threads = std::num::NonZeroUsize::new(4).unwrap();
-	/// let one = klaw::history(Stack, 3).check().unwrap_err();
-	/// let many = klaw::history(Stack, 3).threads(threads).check().unwrap_err();
-	/// assert_eq!(one, many);
-	/// assert_eq!(klaw::history(Stack, 2).parallel().check()?.distinct, 4);
-	/// # Ok::<(), klaw::Broken<bool>>(())
-	/// ```
-	///
-	/// A model that is not `Sync`, such as one sharing an [`Rc`](std::rc::Rc), checks on one
-	/// thread only:
-	///
-	/// ```compile_fail,E0599
-	/// # use std::rc::Rc;
-	/// # use klaw::{Disabled, History};
-	/// struct Local {
-	///     _shared: Rc<()>,
-	/// }
-	/// impl History for Local {
-	///     type Event = ();
-	///     type Observation = ();
-	///     fn events(&self, _: &[()], _: &mut Vec<()>) {}
-	///     fn replay(&self, _: &[()]) -> Result<(), Disabled> {
-	///         Ok(())
-	///     }
-	/// }
-	/// let _ = klaw::history(Local { _shared: Rc::new(()) }, 1).parallel();
-	/// ```
-	///
-	/// while on one thread it needs no bounds beyond [`History`]:
-	///
-	/// ```
-	/// # use std::rc::Rc;
-	/// # use klaw::{Disabled, History};
-	/// # struct Local {
-	/// #     _shared: Rc<()>,
-	/// # }
-	/// # impl History for Local {
-	/// #     type Event = ();
-	/// #     type Observation = ();
-	/// #     fn events(&self, _: &[()], _: &mut Vec<()>) {}
-	/// #     fn replay(&self, _: &[()]) -> Result<(), Disabled> {
-	/// #         Ok(())
-	/// #     }
-	/// # }
-	/// assert!(klaw::history(Local { _shared: Rc::new(()) }, 0).check().is_ok());
-	/// ```
-	pub fn threads(self, n: NonZeroUsize) -> Histories<H, Safety> {
-		Histories {
-			model: self.model,
-			depth: self.depth,
-			searches: Safety {
-				threads: n,
-				spread: SPREAD,
-			},
-		}
-	}
-}
-
-impl<H: History> Histories<H, Full> {
+impl<H: History> Histories<H> {
 	/// Check every accepted history with at most the depth's events, breadth first, and return
 	/// a shortest one breaking a rule: the [invariant](History::invariant), or `"Deadlock"` for
 	/// a history shorter than the depth that no event extends. A history at the depth is never
@@ -253,7 +127,11 @@ impl<H: History> Histories<H, Full> {
 	/// If the empty history does not replay, since that model has no history to check, or past
 	/// 2^32 histories kept to extend.
 	pub fn check(self) -> Result<Stats, Broken<H::Event>> {
-		checked(search(&self.model, self.depth, None::<&Rules<H>>, one))
+		match search(&self.model, self.depth, None::<fn(&H, &H::Observation) -> bool>) {
+			Outcome::Complete(stats) => Ok(stats),
+			Outcome::Broken(rule, events) => Err(Broken { rule, events }),
+			Outcome::Found(_) => unreachable!("nothing to find"),
+		}
 	}
 
 	/// A shortest accepted history with at most the depth's events whose observation `goal`
@@ -267,57 +145,11 @@ impl<H: History> Histories<H, Full> {
 	///
 	/// As [`check`](Histories::check).
 	pub fn find(self, goal: impl Fn(&H, &H::Observation) -> bool) -> Result<Vec<H::Event>, Unreached> {
-		found(search(&self.model, self.depth, Some(&goal), one))
-	}
-}
-
-impl<H: History> Histories<H, Safety>
-where
-	H: Sync,
-	H::Event: Send + Sync,
-{
-	/// As [`check`](Histories::check) on one thread, on the [threads](Histories::threads) set.
-	///
-	/// # Panics
-	///
-	/// As on one thread.
-	pub fn check(self) -> Result<Stats, Broken<H::Event>> {
-		let Safety { threads, spread: n } = self.searches;
-		let run = |level: &Level<'_, H, Rules<H>>| spread(level, threads, n);
-		checked(search(&self.model, self.depth, None, run))
-	}
-
-	/// As [`find`](Histories::find) on one thread, on the [threads](Histories::threads) set.
-	///
-	/// # Panics
-	///
-	/// As on one thread.
-	pub fn find(self, goal: impl Fn(&H, &H::Observation) -> bool + Sync) -> Result<Vec<H::Event>, Unreached> {
-		let Safety { threads, spread: n } = self.searches;
-		found(search(&self.model, self.depth, Some(&goal), |level| {
-			spread(level, threads, n)
-		}))
-	}
-}
-
-/// The goal type of a search checking the rules, which has none.
-type Rules<H> = fn(&H, &<H as History>::Observation) -> bool;
-
-/// What [`check`](Histories::check) reports of a search.
-fn checked<E>(outcome: Outcome<E>) -> Result<Stats, Broken<E>> {
-	match outcome {
-		Outcome::Complete(stats) => Ok(stats),
-		Outcome::Broken(rule, events) => Err(Broken { rule, events }),
-		Outcome::Found(_) => unreachable!("nothing to find"),
-	}
-}
-
-/// What [`find`](Histories::find) reports of a search.
-fn found<E>(outcome: Outcome<E>) -> Result<Vec<E>, Unreached> {
-	match outcome {
-		Outcome::Complete(stats) => Err(Unreached { stats }),
-		Outcome::Found(events) => Ok(events),
-		Outcome::Broken(..) => unreachable!("rules are not checked"),
+		match search(&self.model, self.depth, Some(goal)) {
+			Outcome::Complete(stats) => Err(Unreached { stats }),
+			Outcome::Found(events) => Ok(events),
+			Outcome::Broken(..) => unreachable!("rules are not checked"),
+		}
 	}
 }
 
@@ -381,32 +213,27 @@ struct Node<E> {
 	event: E,
 }
 
-/// What checking one replayed history in `path` says: a verdict if it ends the search.
-fn judge<H: History>(
-	model: &H,
-	goal: Option<&impl Fn(&H, &H::Observation) -> bool>,
-	path: &[H::Event],
-	observation: &H::Observation,
-) -> Option<Outcome<H::Event>> {
-	match goal {
-		Some(goal) => goal(model, observation).then(|| Outcome::Found(path.to_vec())),
-		None => (model.invariant(observation).err()).map(|rule| Outcome::Broken(rule, path.to_vec())),
-	}
-}
-
 /// Search every history of `model` up to `depth` events breadth first, checking the rules
-/// unless there is a `goal`, then for the first history whose observation it holds of. `run`
-/// extends each level's parents by [claiming](Level::claim) them on one thread or several.
-fn search<H: History, G: Fn(&H, &H::Observation) -> bool>(
+/// unless there is a `goal`, then for the first history whose observation it holds of.
+fn search<H: History>(
 	model: &H,
 	depth: usize,
-	goal: Option<&G>,
-	mut run: impl FnMut(&Level<'_, H, G>) -> Vec<Claimed<H::Event>>,
+	goal: Option<impl Fn(&H, &H::Observation) -> bool>,
 ) -> Outcome<H::Event> {
-	let Ok(observation) = model.replay(&[]) else {
+	// Checks one replayed history, which `path` holds, returning a verdict if it ends the search.
+	let judge = |path: &Vec<H::Event>, observation: &H::Observation| match &goal {
+		Some(goal) => goal(model, observation).then(|| Outcome::Found(path.clone())),
+		None => model
+			.invariant(observation)
+			.err()
+			.map(|rule| Outcome::Broken(rule, path.clone())),
+	};
+
+	let mut path = Vec::new();
+	let Ok(observation) = model.replay(&path) else {
 		panic!("the empty history is disabled: a history model must accept it");
 	};
-	if let Some(outcome) = judge(model, goal, &[], &observation) {
+	if let Some(outcome) = judge(&path, &observation) {
 		return outcome;
 	}
 	drop(observation);
@@ -419,205 +246,73 @@ fn search<H: History, G: Fn(&H, &H::Observation) -> bool>(
 	};
 	let mut nodes: Vec<Node<H::Event>> = Vec::new();
 	// The indices of the histories one event shorter than those being built.
-	let mut parents = 0..1;
+	let mut level = 0..1;
+	let mut events = Vec::new();
 	for length in 1..=depth {
-		let level = Level {
-			model,
-			goal,
-			nodes: &nodes,
-			parents: parents.clone(),
-			// The last level is checked but never extended, so it is not kept.
-			keep: length < depth,
-			cursor: AtomicUsize::new(parents.start),
-			deadlock: AtomicUsize::new(parents.end),
-			ended: AtomicUsize::new(parents.end),
-			halt: AtomicBool::new(false),
-		};
-		let claims = run(&level);
-		// Combined in parent order, so whichever thread finishes first, a deadlock wins over every
-		// child's verdict, being shorter, and otherwise the first parent's child wins.
-		let mut accepted = 0;
-		let mut deadlock: Option<(usize, Vec<H::Event>)> = None;
-		let mut ended: Option<(usize, Outcome<H::Event>)> = None;
-		let mut kept = Vec::new();
-		for claimed in claims {
-			accepted += claimed.accepted;
-			if let Some(found) = claimed.deadlock
-				&& deadlock.as_ref().is_none_or(|(at, _)| found.0 < *at)
-			{
-				deadlock = Some(found);
+		// The last level is checked but never extended, so it is not kept.
+		let keep = length < depth;
+		// A child's broken rule, reported once the level's shorter deadlocks are ruled out.
+		let mut pending = None;
+		for parent in level.clone() {
+			path.clear();
+			let mut at = parent;
+			while at != 0 {
+				let node = &nodes[at - 1];
+				path.push(node.event.clone());
+				at = node.parent as usize;
 			}
-			if let Some(found) = claimed.ended
-				&& ended.as_ref().is_none_or(|(at, _)| found.0 < *at)
-			{
-				ended = Some(found);
+			path.reverse();
+			events.clear();
+			model.events(&path, &mut events);
+			let mut enabled = false;
+			for (position, event) in events.iter().enumerate() {
+				if events[..position].contains(event) {
+					continue;
+				}
+				path.push(event.clone());
+				if let Ok(observation) = model.replay(&path) {
+					enabled = true;
+					stats.distinct += 1;
+					stats.generated += 1;
+					stats.depth = length;
+					if pending.is_none() {
+						match judge(&path, &observation) {
+							Some(Outcome::Found(found)) => return Outcome::Found(found),
+							Some(broken) => pending = Some(broken),
+							None if keep => {
+								let Ok(parent) = u32::try_from(parent) else {
+									panic!("more than 2^32 histories kept to extend");
+								};
+								nodes.push(Node {
+									parent,
+									event: event.clone(),
+								});
+							}
+							None => {}
+						}
+					}
+				}
+				path.pop();
+				// With a rule broken, a parent's other children only matter to its quietness,
+				// which one accepted child settles.
+				if enabled && pending.is_some() {
+					break;
+				}
 			}
-			kept.extend(claimed.kept);
+			if !enabled && goal.is_none() {
+				return Outcome::Broken("Deadlock", path);
+			}
 		}
-		if let Some((_, path)) = deadlock {
-			return Outcome::Broken("Deadlock", path);
+		if let Some(broken) = pending {
+			return broken;
 		}
-		if let Some((_, outcome)) = ended {
-			return outcome;
-		}
-		if accepted > 0 {
-			stats.distinct += accepted;
-			stats.generated += accepted;
-			stats.depth = length;
-		}
-		kept.sort_unstable_by_key(|&(first, _)| first);
-		let start = nodes.len() + 1;
-		for (_, run) in kept {
-			nodes.extend(run);
-		}
-		parents = start..nodes.len() + 1;
-		if parents.is_empty() {
+		level = level.end..nodes.len() + 1;
+		if level.is_empty() {
 			break;
 		}
-		stats.queue = stats.queue.max(parents.len());
+		stats.queue = stats.queue.max(level.len());
 	}
 	Outcome::Complete(stats)
-}
-
-/// One level of a search: the parents to extend, claimed by one thread or several, and what
-/// they have found so far, so each can skip what can no longer change the verdict.
-struct Level<'a, H: History, G> {
-	model: &'a H,
-	goal: Option<&'a G>,
-	nodes: &'a [Node<H::Event>],
-	/// The indices of the histories to extend.
-	parents: Range<usize>,
-	/// Whether to keep the children to extend, which the deepest level does not.
-	keep: bool,
-	/// The first parent no thread has claimed.
-	cursor: AtomicUsize,
-	/// The first parent found deadlocked so far, or the level's end.
-	deadlock: AtomicUsize,
-	/// The first parent found with a child ending the search so far, by a broken rule or the
-	/// goal, or the level's end.
-	ended: AtomicUsize,
-	/// Set once a thread panics, so the others stop.
-	halt: AtomicBool,
-}
-
-/// What one thread found claiming parents of a [`Level`].
-struct Claimed<E> {
-	/// The children to extend of each run of parents claimed, by its first parent.
-	kept: Vec<(usize, Vec<Node<E>>)>,
-	/// The children accepted.
-	accepted: usize,
-	/// The first parent claimed that deadlocks, and its history.
-	deadlock: Option<(usize, Vec<E>)>,
-	/// The first parent claimed with a child ending the search, and how it ends.
-	ended: Option<(usize, Outcome<E>)>,
-}
-
-impl<H: History, G: Fn(&H, &H::Observation) -> bool> Level<'_, H, G> {
-	/// Claim parents `grain` at a time and offer each its events, in order, until none is left or
-	/// none left can change the verdict.
-	fn claim(&self, grain: usize) -> Claimed<H::Event> {
-		let _halt = Halt(&self.halt);
-		let mut claimed = Claimed {
-			kept: Vec::new(),
-			accepted: 0,
-			deadlock: None,
-			ended: None,
-		};
-		let mut path = Vec::new();
-		let mut events = Vec::new();
-		loop {
-			let first = self.cursor.fetch_add(grain, Ordering::Relaxed);
-			if first >= self.parents.end {
-				return claimed;
-			}
-			let mut kept = Vec::new();
-			for parent in first..(first + grain).min(self.parents.end) {
-				// Each thread claims parents in increasing order, so once one of these holds, it
-				// holds of every later parent too. A deadlock is shorter than any child, and
-				// without rules a goal's first child wins.
-				let ended = self.ended.load(Ordering::Relaxed);
-				if self.halt.load(Ordering::Relaxed)
-					|| self.deadlock.load(Ordering::Relaxed) < parent
-					|| self.goal.is_some() && ended < parent
-				{
-					return claimed;
-				}
-				// With a rule broken earlier in the level, a parent's children only matter to its
-				// quietness, which one accepted child settles.
-				let judging = parent < ended;
-				path.clear();
-				let mut at = parent;
-				while at != 0 {
-					let node = &self.nodes[at - 1];
-					path.push(node.event.clone());
-					at = node.parent as usize;
-				}
-				path.reverse();
-				events.clear();
-				self.model.events(&path, &mut events);
-				let mut enabled = false;
-				for (position, event) in events.iter().enumerate() {
-					if events[..position].contains(event) {
-						continue;
-					}
-					path.push(event.clone());
-					let Ok(observation) = self.model.replay(&path) else {
-						path.pop();
-						continue;
-					};
-					enabled = true;
-					claimed.accepted += 1;
-					if !judging {
-						path.pop();
-						break;
-					}
-					if let Some(outcome) = judge(self.model, self.goal, &path, &observation) {
-						self.ended.fetch_min(parent, Ordering::Relaxed);
-						claimed.ended = Some((parent, outcome));
-						path.pop();
-						break;
-					}
-					path.pop();
-					if self.keep {
-						let Ok(parent) = u32::try_from(parent) else {
-							panic!("more than 2^32 histories kept to extend");
-						};
-						kept.push(Node {
-							parent,
-							event: event.clone(),
-						});
-					}
-				}
-				if !enabled && self.goal.is_none() {
-					self.deadlock.fetch_min(parent, Ordering::Relaxed);
-					claimed.deadlock = Some((parent, path.clone()));
-				}
-			}
-			claimed.kept.push((first, kept));
-		}
-	}
-}
-
-/// Extend `level` on the caller's thread, claiming it whole.
-fn one<H: History, G: Fn(&H, &H::Observation) -> bool>(level: &Level<'_, H, G>) -> Vec<Claimed<H::Event>> {
-	vec![level.claim(level.parents.len())]
-}
-
-/// Extend `level` on up to `threads` threads, one for each `spread` parents.
-fn spread<H, G>(level: &Level<'_, H, G>, threads: NonZeroUsize, spread: usize) -> Vec<Claimed<H::Event>>
-where
-	H: History + Sync,
-	H::Event: Send + Sync,
-	G: Fn(&H, &H::Observation) -> bool + Sync,
-{
-	let parents = level.parents.len();
-	let workers = (parents / spread).clamp(1, threads.get());
-	if workers == 1 {
-		return one(level);
-	}
-	// Small claims balance the threads at the level's end and notice a verdict sooner.
-	let grain = (parents / (workers * 16)).clamp(1, 64);
-	parallel::spawn(workers, || level.claim(grain)).unwrap_or_else(|panic| std::panic::resume_unwind(panic))
 }
 
 #[cfg(test)]

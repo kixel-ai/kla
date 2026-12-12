@@ -168,7 +168,7 @@ def prepare(work):
 		f'klaw = {{ path = {root} }}\n'
 		'moq-net = { path = "../moq-net", features = ["async"] }\n'
 		f'mimalloc = {{ version = "={MIMALLOC}", optional = true }}\n\n'
-		'[features]\n# Replace the system allocator, to show how much of a threaded replay waits on it.\n'
+		'[features]\n# Replace the system allocator, to show how much of a replay waits on it.\n'
 		'mimalloc = ["dep:mimalloc"]\n\n'
 		f'[dev-dependencies]\nswole = {{ git = "https://github.com/kixel-ai/swole", rev = "{SWOLE}" }}\n\n'
 		'[[bench]]\nname = "replay"\nharness = false\n\n[lints]\n',
@@ -207,9 +207,7 @@ def summarize(report, run, writer):
 	for name, measured in sorted(benchmarks.items()):
 		head = measured["head"]
 		case = re.search(r"::(\w+)(?:\[(.+)\])?$", name)
-		# A search is named by its case alone; other benchmarks with args keep their function's name.
-		label = case[1] if case[2] is None else case[2] if case[1] == "search" else f"{case[1]}[{case[2]}]"
-		row = [label, run]
+		row = [case[2] or case[1], run]
 		for _, key, scale in MEASURES:
 			value = head.get(key, {}).get("value")
 			row.append("" if value is None else round(value * scale, 6) if scale != 1 else int(value))

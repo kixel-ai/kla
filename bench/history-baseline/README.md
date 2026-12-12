@@ -82,8 +82,8 @@ in its own process by wall clock, on an Apple M5 Pro under macOS 27.2.1 with Rus
 klaw at `6b1c143`, the history search merged onto
 [check-quiet-early](https://github.com/kixel-ai/klaw/pull/14). Every run checked the listings
 above. See the individual runs in
-[results.csv](results.csv), recorded before the threaded searches were added. Step attempts,
-accepted steps, and replays are the same in every run, and match `counts.txt`.
+[results.csv](results.csv). Step attempts, accepted steps, and replays are the same in every
+run, and match `counts.txt`.
 
 | Search | Variant | Attempts | Accepted | Replays | ms, 128-bit / exact | Peak heap KiB, 128-bit / exact |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
@@ -198,23 +198,29 @@ the retained variant's 930.
 
 ## On several threads
 
-[`Histories::threads`](/src/history.rs) extends each level's histories on several threads at
-once, each replaying on its own, and combines the level's verdicts in the order one thread
-reaches them, so it returns the same verdict and history. Each search above also runs on 2, 4
-and 8 threads, `-t2` to `-t8`, beside two measures of what threads can gain without klaw:
-`replay_spans_threads` and `replay_gaps_threads` replay the histories a passing check replays,
-split over that many threads claiming 16 at a time, and `spawn` starts and joins that many
-threads doing nothing, as the search does once a level. [compare.rs](src/bin/compare.rs) checks
-every threaded passing check against the enumeration as it checks one thread's, each threaded
-`find` and failing `check` returns the same calls, and no threaded search replays a history,
-accepted or refused, twice. A threaded search that stops may replay histories past its verdict, so how many varies
-from run to run, and `counts.txt` lists one thread's alone.
+klaw's history search runs on one thread. [kixel-ai/klaw#17](https://github.com/kixel-ai/klaw/pull/17)
+built a threaded search, `Histories::threads`, and measured it here. It extended each level's
+histories on several threads, each replaying on its own, and combined their verdicts in the
+order one thread reaches them, so it returned the same verdict and history. It did not land:
+MoQ runs these checks inside `cargo test`, which already keeps the cores busy, so trading
+about 3.7 times the CPU for half the wall time of a 100 ms check is likely a net loss there.
+Serial wins for now; [a follow-up](/quest/m1/history-parallel.md) revisits it once a check runs
+long.
 
-Each search, replays alone, and spawn ran five times on the host above at `7105b99`, with
-[threads.csv](threads.csv) holding every run. Other agents' builds loaded the host during them,
-up to 50 runnable processes on its 15 cores, which slowed some runs of each case up to six-fold.
-Load only adds time, so the table takes the fastest of the five. The one-thread runs match the
-quiet runs in [Results](#results) within 10%.
+The implementation, its differential tests, and this harness's threaded cases are preserved at
+that PR's head, `b71d0c0`, which reruns everything below (see [Reproduce](#reproduce)). Each
+search ran on 1, 2, 4 and 8 threads, `-t2` to `-t8`, beside two measures without klaw:
+`replay_spans_threads` and `replay_gaps_threads` replay the histories a passing check replays,
+split over that many threads claiming 16 at a time, and `spawn` starts and joins that many idle
+threads, as the search did once a level. Its compare.rs checked every threaded passing check
+against the enumeration, each threaded `find` and failing `check` returned the same calls, and
+no threaded search replayed a history twice.
+
+Each case ran five times with klaw at `7105b99`, the same search as `b71d0c0`, whose later
+commits only moved thread spawning into a shared helper and edited docs. [threads.csv](threads.csv)
+and [mimalloc.csv](mimalloc.csv) hold every run. Other agents' builds loaded the host, up to 50
+runnable processes on its 15 cores, slowing some runs up to six-fold. Load only adds time, so
+the tables take the fastest of five. The one-thread runs match [Results](#results) within 10%.
 
 | Search | Threads | ms | CPU ms | Peak heap KiB | Replays |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -250,19 +256,23 @@ quiet runs in [Results](#results) within 10%.
 CPU is user time on every thread. Replays give the range over the five runs. Spawning and joining
 2, 4 and 8 threads took 0.02, 0.03 and 0.05 ms.
 
-**Threads halve the two passing checks at eight, for nearly four times the CPU.** The span
-check takes 48.0 ms on eight threads rather than 99.9, and the gap check 13.9 rather than 26.4:
-2.1 and 1.9 times as fast, for 3.7 and 3.6 times the CPU. Two threads are slower than one, and
-four save a quarter to a third of the time. Every threaded check replays exactly what one thread does.
+**Eight threads halve the passing checks for nearly four times the CPU.** The span check takes
+48.0 ms on eight threads rather than 99.9, and the gap check 13.9 rather than 26.4: 2.1 and 1.9
+times as fast, for 3.7 and 3.6 times the CPU. Four threads save a quarter to a third of the
+time.
 
-**The replays set that limit, not klaw.** The same replays split over threads without klaw take
-46.1 and 13.0 ms on eight, so the threaded checks come within 4 and 7% of them, and within 1 to
-19% at two and four, where klaw also waits for each level's slowest thread. Each replay
-allocates about 120 times. A macOS `sample` of eight threads replaying spans finds them in
-libmalloc's shared free lists, `xzm_xzone_free_to_freelist_chunk` and
-`xzm_xzone_malloc_tiny`, five to six times as often a replay as one thread does, while their
-clock reads stay about as often. Built with mimalloc, which keeps a heap per thread, by
-`--mimalloc` (results in [mimalloc.csv](mimalloc.csv), fastest of five as above):
+**Two threads are slower than one.** The span check takes 106.3 ms on two and the gap check
+31.8, though each thread replays half the histories. The replays alone without klaw gain
+nothing on two threads either, 105.2 and 26.9 ms, so the loss is in the replays, not klaw's
+combining.
+
+**The allocator sets the limit, not klaw.** The threaded checks come within 4 and 7% of the
+replays alone on eight threads, and within 1 to 19% on two and four, where klaw also waits for
+each level's slowest thread. Each span replay allocates about 120 times. A macOS `sample` of
+eight threads replaying spans finds them in libmalloc's shared free lists,
+`xzm_xzone_free_to_freelist_chunk` and `xzm_xzone_malloc_tiny`, five to six times as often a
+replay as one thread, while their clock reads stay about as often. Built with mimalloc, which
+keeps a heap per thread, by `--mimalloc`:
 
 | Search | 1 thread | 2 | 4 | 8 |
 | --- | ---: | ---: | ---: | ---: |
@@ -273,27 +283,21 @@ clock reads stay about as often. Built with mimalloc, which keeps a heap per thr
 | `overlap` check, failing, ms | 1.44 | 1.09 | 0.87 | 0.88 |
 
 The gap check runs 4.2 times as fast on eight threads, two threads gain rather than lose, and
-the failing overlap check gains too. MoQ's tests use the system allocator, so the first table is
-what they would see.
+the failing overlap check gains too. Even one thread's checks are 6 to 25% faster. MoQ's tests use the
+system allocator, so the first table is what they would see; the contention is inside MoQ's
+producers, which klaw cannot change.
 
-**Short searches lose.** The overlap searches take 1 to 2 ms on one thread. On several they lose
-0.4 to 1.1 ms: spawning threads costs at most 0.05 ms for each of their three levels, and
-the rest is the same allocator contention, which mimalloc removes. A threaded `find` or failing
-`check` also replays past its verdict until every thread notices it, up to 68% more replays
-for `StartOutsideSpans` on eight threads, all within the level the verdict ends.
+**Short searches lose.** The overlap searches take 1 to 2 ms on one thread and lose 0.4 to
+1.1 ms on several: spawning costs at most 0.05 ms for each of their three levels, and the rest
+is the same allocator contention, which mimalloc removes. A threaded `find` or failing `check`
+also replays past its verdict until every thread notices it, up to 68% more replays for
+`StartOutsideSpans` on eight threads, all within the level the verdict ends.
 
 **Memory grows with the replays in flight.** In the fastest runs, peak heap rises from 70 to
 252 KiB on the span check and from 61 to 335 KiB on the gap check at eight threads, as the
-replays alone rise to 288 and 314 KiB: each thread holds one replay's producers at a time, and
-the histories kept to extend are the same as on one thread. Across all five runs the gap check's
-peak held between 316 and 335 KiB, but the span check's on eight threads ranged from 252 KiB to
-17.4 MiB, and 9.2 to 66 MiB resident, rising in the runs other load slowed. The span replays
-alone, without klaw, ranged from 288 KiB to 5.4 MiB on eight threads, while one thread's peak
-never moved.
-
-So the threaded search is worth it for a passing check of many histories, where replays
-dominate, and not for one that stops within a few milliseconds. It stays opt-in, and the
-default search runs on one thread.
+replays alone rise to 288 and 314 KiB: each thread holds one replay's producers at a time. Under
+load, the span check's peak on eight threads reached 17.4 MiB, and the replays alone 5.4 MiB,
+while one thread's peak never moved.
 
 ## Reproduce
 
@@ -303,15 +307,6 @@ From the repository root on Linux or macOS, with Nix for swole's runner:
 quest gate nix develop --command python3 bench/history-baseline/run.py > bench/history-baseline/results.csv
 ```
 
-The default run also times the threaded searches, whose stopping searches replay a different
-number of histories each run, and the threaded replays and spawns. The threaded section's runs
-alone, and the same with mimalloc:
-
-```sh
-quest gate nix develop --command python3 bench/history-baseline/run.py --benchmarks '::(replay_|spawn|search\[.*-history)' > bench/history-baseline/threads.csv
-quest gate nix develop --command python3 bench/history-baseline/run.py --mimalloc --benchmarks '::(replay_|search\[.*-history)' > bench/history-baseline/mimalloc.csv
-```
-
 The runner downloads MoQ at the pinned revision, builds the scratch crate into
 `.tmp/klaw-history-baseline`, runs the comparison, and fails if any listing differs from
 [expected.csv](expected.csv). It then runs `swole bench` from swole revision `123c9e7`, the
@@ -319,3 +314,14 @@ first with Cargo 1.100's build directory layout, `--runs` times (default five; `
 timing), writing a row per benchmark and run. `--write-expected` records the listings again
 after an intended change. `--benchmarks` times only the benchmarks whose names a regex finds, and
 `--mimalloc` builds them with mimalloc as the global allocator.
+
+The threaded runs need the preserved head of
+[kixel-ai/klaw#17](https://github.com/kixel-ai/klaw/pull/17), checked out beside this one:
+
+```sh
+git fetch origin pull/17/head
+git worktree add --detach .tmp/klaw-threads b71d0c017a65a26d5ba6aa552b55cdf1b3c35c00
+cd .tmp/klaw-threads
+quest gate nix develop --command python3 bench/history-baseline/run.py --benchmarks '::(replay_|spawn|search\[.*-history)' > bench/history-baseline/threads.csv
+quest gate nix develop --command python3 bench/history-baseline/run.py --mimalloc --benchmarks '::(replay_|search\[.*-history)' > bench/history-baseline/mimalloc.csv
+```
