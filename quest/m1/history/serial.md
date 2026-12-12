@@ -10,7 +10,7 @@ Make `kla::history(Session::new(), 3).check()?` check every accepted event seque
 
 ```rust
 pub trait History {
-    type Event;
+    type Event; // The search needs equality for sibling offers and clones for path scratch.
     type Observation;
 
     fn events(&self, history: &[Self::Event], out: &mut Vec<Self::Event>);
