@@ -394,14 +394,15 @@ pub enum Bound {
 /// checked every state it admitted.
 ///
 /// - [`find`](Checker::find) ran its goal on every admitted state, and no rules.
-/// - [`check`](Checker::check) and [`live`](Checker::live) checked no property. They ran the
-///   invariant on every admitted state, [`quiet`](Explore::quiet) on every admitted state with
-///   no enabled event, and [`transition`](Explore::transition) on every step out of the level
-///   whose step first reached past the bound, including steps into states left out. They ran
+/// - [`check`](Checker::check) and [`live`](Checker::live) ran the invariant on every admitted
+///   state, [`quiet`](Explore::quiet) on every admitted state with no enabled event, and
+///   [`transition`](Explore::transition) on every step out of the level whose step first
+///   reached past the bound, including steps into states left out. They ran
 ///   `transition` on no step out of a deeper level, even between two admitted states: a state
 ///   left out could break a rule with a shorter trace, so they cannot tell whether such a
 ///   violation is a shortest one. A violation the unbounded search reports may therefore not
-///   appear here.
+///   appear here. `live` reached no temporal verdict, though it may have evaluated property
+///   predicates.
 #[non_exhaustive]
 pub struct Exceeded<M: Machine> {
 	/// The bound passed.
